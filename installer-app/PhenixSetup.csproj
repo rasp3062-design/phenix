@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Свой установщик Phenix: тёмно-зелёное окно с анимациями (WPF, один .exe без зависимостей). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <AssemblyName>Phenix-Setup</AssemblyName>
+    <RootNamespace>PhenixSetup</RootNamespace>
+    <ApplicationIcon>..\assets\phenix.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <Version>1.0.0</Version>
+    <Product>Phenix</Product>
+    <Company>Phenix</Company>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+  <!-- Внутрь установщика кладём программу для ПК и камеру (их собирают шаги до этого) -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\dist\Phenix-PC.exe" LogicalName="payload/Phenix-PC.exe" />
+    <EmbeddedResource Include="..\dist\PhenixCamera64.dll" LogicalName="payload/drivers/PhenixCamera64.dll" />
+    <EmbeddedResource Include="..\dist\PhenixCamera32.dll" LogicalName="payload/drivers/PhenixCamera32.dll" />
+    <EmbeddedResource Include="..\camera\LICENSE-softcam.txt" LogicalName="payload/drivers/LICENSE-softcam.txt" />
+  </ItemGroup>
+</Project>

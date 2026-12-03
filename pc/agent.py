@@ -272,13 +272,14 @@ async def relay():
         except Exception as e: log(f"relay: {type(e).__name__}")
         await asyncio.sleep(pause + random.random()); pause = min(30, pause * 2)
 
-def pair():
+def pair(show=True):
     ST["psk"], ST["peer"] = b64(secrets.token_bytes(16)), None; save(ST)
     d = json.dumps({"v": 1, "pc": b64(pub(SK)), "room": ST["room"], "psk": ST["psk"], "relay": RELAY, "rt": RTOKEN}, separators=(",", ":"))
     q = qrcode.QRCode(border=2, box_size=10); q.add_data(d); q.make()
     q.print_ascii(invert=True)
     (D / "pair-code.txt").write_text(d, encoding="utf-8")   # для ввода вручную, если камера не видит код
     png = D / "pair-qr.png"; q.make_image().save(png)   # у .exe нет консоли — открываем QR картинкой
+    if not show: return                                 # установщик сам покажет QR из pair-code.txt
     if OS == "Windows": os.startfile(png)
     elif OS == "Darwin": subprocess.Popen(["open", str(png)])
     else: subprocess.Popen(["xdg-open", str(png)])
@@ -376,6 +377,7 @@ if "--install" in sys.argv: autostart(True); sys.exit()
 if "--uninstall" in sys.argv: autostart(False); sys.exit()
 LOCK = single_instance()
 if "--pair" in sys.argv: pair()
+elif LOCK is not None and not ST.get("peer"): pair(show=False)   # телефон ещё не подключён — готовим код заранее
 if LOCK is None:  # Phenix уже работает: он сам примет телефон по новому коду
     if "--pair" not in sys.argv: message("Phenix уже работает. Значок — в правом нижнем углу, у часов.")
     sys.exit()
