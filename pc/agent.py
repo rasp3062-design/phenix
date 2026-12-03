@@ -9,7 +9,10 @@
 import asyncio, base64, hashlib, hmac, json, os, platform, secrets, socket, struct, subprocess, sys, time
 from pathlib import Path
 import ctypes, logging, random
-if sys.stdout is None: sys.stdout = sys.stderr = open(os.devnull, "w")  # .exe без консоли
+if sys.stdout is None: sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # .exe без консоли
+for _s in (sys.stdout, sys.stderr):  # вывод в файл или канал идёт в кодировке Windows (cp1251), где нет символов QR «█»
+    try: _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception: pass
 from collections import OrderedDict
 import psutil, pyperclip, qrcode, websockets
 from cryptography.hazmat.primitives import hashes, serialization as ser
@@ -276,9 +279,10 @@ def pair(show=True):
     ST["psk"], ST["peer"] = b64(secrets.token_bytes(16)), None; save(ST)
     d = json.dumps({"v": 1, "pc": b64(pub(SK)), "room": ST["room"], "psk": ST["psk"], "relay": RELAY, "rt": RTOKEN}, separators=(",", ":"))
     q = qrcode.QRCode(border=2, box_size=10); q.add_data(d); q.make()
-    q.print_ascii(invert=True)
-    (D / "pair-code.txt").write_text(d, encoding="utf-8")   # для ввода вручную, если камера не видит код
+    (D / "pair-code.txt").write_text(d, encoding="utf-8")   # установщик ждёт этот файл — пишем его первым
     png = D / "pair-qr.png"; q.make_image().save(png)   # у .exe нет консоли — открываем QR картинкой
+    try: q.print_ascii(invert=True)                     # QR в консоли — только дополнение, сбой вывода не мешает подключению
+    except Exception as e: log(f"qr ascii: {type(e).__name__}")
     if not show: return                                 # установщик сам покажет QR из pair-code.txt
     if OS == "Windows": os.startfile(png)
     elif OS == "Darwin": subprocess.Popen(["open", str(png)])
