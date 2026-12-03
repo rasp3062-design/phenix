@@ -1,2 +1,3 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources><string name="app_name">PhoneSync</string></resources>
+<resources><string name="app_name">Phenix</string>    <string name="access_desc">Позволяет нажимать на экран телефона и кнопки «Назад», «Домой», «Недавние» с компьютера через Phenix. Phenix ничего не читает с экрана.</string>
+</resources>

@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -17,13 +20,22 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <application android:label="Phenix" android:theme="@style/AppTheme" android:name=".PhenixApp" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher">
-        <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
         <activity android:name=".QrScanActivity" android:exported="false" android:screenOrientation="portrait"/>
         <!-- Сканер QR из библиотеки по умолчанию горизонтальный — делаем только вертикальным -->
         <activity android:name="com.journeyapps.barcodescanner.CaptureActivity" android:screenOrientation="portrait" tools:replace="screenOrientation"/>
         <activity android:name=".CrashActivity" android:exported="false" android:process=":crash"/>
+        <activity android:name=".CameraActivity" android:exported="false" android:screenOrientation="sensorLandscape" android:theme="@style/Theme.AppCompat.NoActionBar"/>
+        <service android:name=".MicService" android:foregroundServiceType="microphone" android:exported="false"/>
+        <service android:name=".MirrorService" android:foregroundServiceType="mediaProjection" android:exported="false"/>
+        <service android:name=".PhenixAccess" android:label="Управление Phenix" android:exported="false"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/access"/>
+        </service>
+        <receiver android:name=".StopRing" android:exported="false"/>
         <service android:name=".SyncService" android:foregroundServiceType="dataSync" android:exported="false"/>
         <receiver android:name=".BootReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver>
             <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.provider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/provider_paths"/></provider>

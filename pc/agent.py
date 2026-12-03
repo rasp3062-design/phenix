@@ -22,6 +22,8 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
 from camera import PhenixCamera
+from media import Mixer, Screen, handle_input
+from window import Window
 
 PORT = 47800
 # Сервер для связи через интернет. Порядок: переменная SYNC_SERVER → ~/.phenix/config.json → встроенный адрес.
@@ -105,6 +107,49 @@ class Power:
 
 POWER = Power()
 CAM = PhenixCamera()
+MIX = Mixer()
+SCREEN = Screen()
+PADS = D / "pads"; PADS.mkdir(exist_ok=True)
+
+
+class App:
+    """Мост между окном и связью с телефоном. Окно работает в своём потоке, связь — в asyncio."""
+    def __init__(self):
+        self.loop = self.sess = self.win = None
+        self.ui = Window(self, D / "webview")
+        self.phone = {}
+
+    def send_json(self, obj):
+        if self.sess and self.loop:
+            asyncio.run_coroutine_threadsafe(self.sess.send(b"J", J(obj)), self.loop)
+
+    def push(self, kind, data): self.ui.push(kind, data)
+    def ui_ready(self):
+        self.ui.ready = True
+        self.push("online", {"online": bool(self.sess), "model": self.phone.get("model")})
+        if self.phone: self.push("phone", self.phone)
+        self.push_files()
+
+    def push_files(self):
+        def info(p, src):
+            sz = p.stat().st_size
+            return {"name": p.name, "path": str(p), "size": f"{sz / 1048576:.1f} МБ".replace(".", ","), "from": src, "t": p.stat().st_mtime}
+        items = [info(p, "С телефона") for p in INBOX.iterdir() if p.is_file()] + [info(p, "На телефон") for p in SENT.iterdir() if p.is_file()]
+        self.push("files", sorted(items, key=lambda x: -x["t"])[:40])
+
+    def queue_file(self, path):
+        import shutil
+        shutil.copy(path, unique(OUTBOX, Path(path).name))   # цикл отправки сам заберёт файл из outbox
+
+    def send_clip(self): self.send_json({"t": "clip", "text": pyperclip.paste()[:20000]})
+    def pair_qr(self): pair()
+    def open_folder(self):
+        if OS == "Windows": os.startfile(ROOT)
+    def open_file(self, path):
+        if OS == "Windows" and Path(path).resolve().is_relative_to(ROOT.resolve()): os.startfile(path)
+
+
+APP = App()
 RECENT = OrderedDict()  # id команды -> последний ответ (телефон повторяет команду, пока не получит ответ)
 
 # ---------- транспорты ----------
@@ -225,10 +270,15 @@ LINKS = 0  # сколько телефонов на связи (для знач�
 async def serve(sess):
     global LINKS
     LINKS += 1
+    APP.sess, APP.loop = sess, asyncio.get_running_loop()
+    APP.push("online", {"online": True})
     try:
         await _serve(sess)
     finally:
         LINKS -= 1
+        if APP.sess is sess:
+            APP.sess = None; APP.push("online", {"online": False})
+        MIX.mic.clear(); MIX.stop()
 
 async def _serve(sess):
     last = {"clip": pyperclip.paste()}
@@ -237,12 +287,30 @@ async def _serve(sess):
     if p and psutil.boot_time() > p["boot"] + 1:  # мы уже после перезагрузки: сообщаем, что команда выполнена
         await sess.send(b"J", J({"t": "ack", "id": p["id"], "a": p["a"], "stage": "done"}))
 
+    screen_task = None
+    last_mirror = [0.0]
+
+    async def stream_screen(fps):
+        while True:
+            t0 = time.time()
+            jpg = await asyncio.to_thread(SCREEN.grab)
+            await sess.send(b"S", jpg)
+            await asyncio.sleep(max(0.0, 1 / fps - (time.time() - t0)))
+
     async def listen():
-        f = None
+        nonlocal screen_task
+        f = None; fname = ""
         while True:
             k, d = await asyncio.wait_for(sess.recv(), 30)
             if k == b"B":
                 if f: f.write(d)
+                continue
+            if k == b"A":  # голос с микрофона телефона → виртуальный микрофон
+                MIX.mic_pcm(d); continue
+            if k == b"M":  # экран телефона → окно Phenix (не чаще ~15 кадров в секунду)
+                if time.time() - last_mirror[0] > 0.066:
+                    last_mirror[0] = time.time()
+                    APP.push("mirror", "data:image/jpeg;base64," + base64.b64encode(d).decode())
                 continue
             if k == b"V":  # кадр камеры телефона (JPEG)
                 try: await asyncio.to_thread(CAM.frame, d)
@@ -258,15 +326,54 @@ async def _serve(sess):
                 await command(sess, m)
                 continue
             if t == "cam_start":
-                try: CAM.start(m.get("w", 1280), m.get("h", 720)); await sess.send(b"J", J({"t": "cam", "on": True, "name": "Phenix Camera"}))
+                try: CAM.start(m.get("w", 1280), m.get("h", 720)); await sess.send(b"J", J({"t": "cam", "on": True, "name": "Phenix Camera"})); APP.push("media", {"cam": True})
                 except Exception as e: await sess.send(b"J", J({"t": "cam", "on": False, "err": str(e)}))
                 continue
             if t == "cam_stop":
-                CAM.stop(); await sess.send(b"J", J({"t": "cam", "on": False}))
+                CAM.stop(); await sess.send(b"J", J({"t": "cam", "on": False})); APP.push("media", {"cam": False})
                 continue
+            if t == "mic_start":
+                ok = MIX.ensure()
+                await sess.send(b"J", J({"t": "mic", "on": ok, "err": "" if ok else "На ПК нет драйвера микрофона VB-CABLE. Переустановите Phenix с галочкой «Драйвер микрофона»."}))
+                APP.push("media", {"mic": ok}); continue
+            if t == "mic_stop":
+                MIX.mic.clear(); APP.push("media", {"mic": False}); continue
+            if t == "mirror_start": APP.push("media", {"mirrorOn": True}); APP.ui.show("phone"); continue
+            if t == "mirror_stop": APP.push("media", {"mirrorOn": False, "mirror": None}); continue
+            if t == "screen_start":
+                if screen_task: screen_task.cancel()
+                screen_task = asyncio.create_task(stream_screen(max(2, min(20, int(m.get("fps", 12))))))
+                continue
+            if t == "screen_stop":
+                if screen_task: screen_task.cancel(); screen_task = None
+                continue
+            if t == "input":
+                await asyncio.to_thread(handle_input, m, SCREEN); continue
+            if t == "phone":   # заряд, память и Wi‑Fi телефона — для виджетов на ПК
+                APP.phone.update({k: v for k, v in m.items() if k != "t"}); APP.push("phone", APP.phone); continue
+            if t == "pad_play":
+                err = MIX.play(str(m.get("id")), m.get("vol", 1), m.get("loop", False))
+                if err: await sess.send(b"J", J({"t": "pad_err", "id": m.get("id"), "err": err}))
+                continue
+            if t == "pad_stop": MIX.stop(m.get("id")); continue
+            if t == "toast": APP.push("toast", {"text": str(m.get("text", ""))[:200]}); continue
+            if t == "pad_monitor": MIX.monitor = bool(m.get("on")); continue
+            if t == "pad_has":   # какие звуки саундпада уже есть на ПК
+                await sess.send(b"J", J({"t": "pad_has", "ids": [p.stem for p in PADS.glob("*.wav")]})); continue
             elif t == "clip": last["clip"] = str(m["text"])[:20000]; pyperclip.copy(last["clip"])
-            elif t == "file_start": f = open(unique(INBOX, m["name"]), "wb")
-            elif t == "file_end" and f: f.close(); f = None
+            elif t == "file_start":
+                fname = Path(str(m["name"])).name
+                if fname.startswith("__pad__"):   # звук саундпада — в свою папку, не в «Входящие»
+                    f = open(PADS / (fname[7:].rsplit(".", 1)[0] + ".wav"), "wb")
+                else:
+                    f = open(unique(INBOX, fname), "wb")
+            elif t == "file_end" and f:
+                path = Path(f.name); f.close(); f = None
+                if path.parent == PADS:
+                    try: MIX.store(path.stem, path.read_bytes())
+                    except Exception as e: log(f"pad store: {e}")
+                else:
+                    APP.push_files(); APP.push("toast", {"text": "Файл с телефона: " + path.name})
 
     async def push():
         n = 0
@@ -279,12 +386,13 @@ async def _serve(sess):
                     await sess.send(b"J", J({"t": "file_start", "name": p.name, "size": p.stat().st_size}))
                     with open(p, "rb") as fh:
                         while c := fh.read(49152): await sess.send(b"B", c)
-                    await sess.send(b"J", J({"t": "file_end"})); p.rename(unique(SENT, p.name))
+                    await sess.send(b"J", J({"t": "file_end"})); p.rename(unique(SENT, p.name)); APP.push_files()
             n += 1; await asyncio.sleep(1)
 
     ts = [asyncio.create_task(x) for x in (listen(), push())]
     done, pend = await asyncio.wait(ts, return_when=asyncio.FIRST_COMPLETED)
     for t in pend: t.cancel()
+    if screen_task: screen_task.cancel()
     CAM.stop()  # телефон отключился — камера пропадает, а не висит с последним кадром
     for t in done: t.result()
 
@@ -338,17 +446,27 @@ async def announce():
             ip = cur; log(f"lan ip {ip}")
         await asyncio.sleep(10)
 
+async def ui_loop():
+    for p in PADS.glob("*.wav"):
+        try: MIX.store(p.stem, p.read_bytes())
+        except Exception: pass
+    while True:
+        try: APP.push("pc", await asyncio.to_thread(status))
+        except Exception as e: log(f"ui: {e}")
+        await asyncio.sleep(2)
+
 async def main():
+    APP.loop = asyncio.get_running_loop()
     while True:  # сеть после перезагрузки может появиться не сразу — ждём, а не падаем
         try: srv = await asyncio.start_server(lan, "0.0.0.0", PORT); break
         except OSError as e: log(f"port busy: {e}"); await asyncio.sleep(5)
-    await asyncio.gather(srv.serve_forever(), announce(), *([relay()] if RELAY else []))
+    await asyncio.gather(srv.serve_forever(), announce(), ui_loop(), *([relay()] if RELAY else []))
 
 def autostart(on):
     exe = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(Path(__file__).resolve())]
     if OS == "Windows":
-        if getattr(sys, "frozen", False): tr = f'"{exe[0]}"'
-        else: tr = '"' + str(Path(sys.executable).with_name("pythonw.exe")) + f'" "{exe[1]}"'
+        if getattr(sys, "frozen", False): tr = f'"{exe[0]}" --hidden'
+        else: tr = '"' + str(Path(sys.executable).with_name("pythonw.exe")) + f'" "{exe[1]}" --hidden'
         cmd = ["schtasks", "/Create", "/TN", "Phenix", "/SC", "ONLOGON", "/RL", "LIMITED", "/F", "/TR", tr] if on else ["schtasks", "/Delete", "/TN", "Phenix", "/F"]
         print(run(cmd))
     elif OS == "Linux":
@@ -356,7 +474,7 @@ def autostart(on):
         if on:
             unit.parent.mkdir(parents=True, exist_ok=True)
             unit.write_text("[Unit]\nDescription=Phenix\nAfter=network-online.target\n\n[Service]\nExecStart="
-                            + " ".join(exe) + "\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n")
+                            + " ".join(exe) + " --hidden\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n")
             print(run(["systemctl", "--user", "daemon-reload"]), run(["systemctl", "--user", "enable", "--now", "phenix"]))
         else:
             print(run(["systemctl", "--user", "disable", "--now", "phenix"])); unit.unlink(missing_ok=True)
@@ -379,31 +497,46 @@ def message(text):
     else: print(text)
 
 def single_instance():
-    """Один Phenix на компьютере: второй запуск только показывает QR или сообщение."""
+    """Один Phenix на компьютере: второй запуск просит первый показать окно."""
     lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        lock.bind(("127.0.0.1", PORT + 1)); lock.listen(1); return lock
+        lock.bind(("127.0.0.1", PORT + 1)); lock.listen(4)
     except OSError:
+        try:
+            with socket.create_connection(("127.0.0.1", PORT + 1), timeout=2) as c: c.sendall(b"pair" if "--pair" in sys.argv else b"show")
+        except OSError: pass
         return None
+    def accept():
+        import threading
+        while True:
+            c, _ = lock.accept()
+            with c: msg = c.recv(16)
+            if msg == b"pair": threading.Thread(target=pair, daemon=True).start()
+            APP.ui.show()
+    import threading; threading.Thread(target=accept, daemon=True).start()
+    return lock
 
-def tray():
+def gui(hidden):
     import threading, pystray
     from PIL import Image
     threading.Thread(target=lambda: asyncio.run(main()), daemon=True).start()
     def title():
         return "Phenix — телефон на связи" if LINKS else "Phenix — ждёт телефон"
     icon = pystray.Icon("Phenix", Image.open(resource("phenix.ico")), title(), pystray.Menu(
-        pystray.MenuItem(lambda _: title(), None, enabled=False),
-        pystray.MenuItem("Подключить телефон (QR)", lambda: pair(), default=True),
+        pystray.MenuItem("Открыть Phenix", lambda: APP.ui.show(), default=True),
+        pystray.MenuItem("Подключить телефон (QR)", lambda: pair()),
         pystray.MenuItem("Открыть папку Phenix", lambda: os.startfile(ROOT) if OS == "Windows" else None),
         pystray.MenuItem("Журнал", lambda: os.startfile(D / "agent.log") if OS == "Windows" else None),
         pystray.MenuItem("Выход", lambda i: (i.stop(), os._exit(0))),
     ))
-    def refresh(i):
-        i.visible = True
+    def refresh():
         while True:
-            i.title = title(); i.update_menu(); time.sleep(3)
-    icon.run(setup=refresh)
+            try: icon.title = title()
+            except Exception: pass
+            time.sleep(3)
+    icon.run_detached()
+    threading.Thread(target=refresh, daemon=True).start()
+    APP.ui.start(hidden)      # окно — в главном потоке; закрытие прячет его в трей
 
 if "--install" in sys.argv: autostart(True); sys.exit()
 if "--uninstall" in sys.argv: autostart(False); sys.exit()
@@ -414,7 +547,7 @@ if LOCK is None:  # Phenix уже работает: он сам примет т�
     if "--pair" not in sys.argv: message("Phenix уже работает. Значок — в правом нижнем углу, у часов.")
     sys.exit()
 try:
-    tray()
-except Exception as e:  # нет графической среды — работаем без значка
-    log(f"tray: {e}")
+    gui(hidden="--hidden" in sys.argv)
+except Exception as e:  # нет графической среды — работаем без окна
+    log(f"gui: {e}")
     asyncio.run(main())

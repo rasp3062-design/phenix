@@ -62,6 +62,31 @@ class MainActivity : AppCompatActivity() {
     private val pickForPage = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data)); fileCallback = null
     }
+    private val askMicSvc = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) startForegroundService(Intent(this, MicService::class.java)) else emit("toast", JSONObject().put("text", "Нет доступа к микрофону"))
+    }
+    private val mirrorConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK && r.data != null)
+            startForegroundService(Intent(this, MirrorService::class.java).putExtra("code", r.resultCode).putExtra("data", r.data))
+        else emit("toast", JSONObject().put("text", "Показ экрана отменён"))
+    }
+
+    /** Включить камеру, микрофон или показ экрана для компьютера (только с экрана телефона — так требует Android). */
+    private fun startMedia(what: String) = runOnUiThread {
+        when (what) {
+            "cam" -> startActivity(Intent(this, CameraActivity::class.java))
+            "mic" -> if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+                startForegroundService(Intent(this, MicService::class.java)) else askMicSvc.launch(Manifest.permission.RECORD_AUDIO)
+            "mirror" -> mirrorConsent.launch(getSystemService(android.media.projection.MediaProjectionManager::class.java).createScreenCaptureIntent())
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.getStringExtra("req")?.let { startMedia(it) } }
+    override fun onResume() { super.onResume(); Remote.visible = true; emitMedia() }
+    override fun onPause() { Remote.visible = false; super.onPause() }
+    private fun emitMedia() = emit("media", JSONObject().put("cam", CameraActivity.instance != null).put("mic", MicService.running)
+        .put("mirror", MirrorService.running).put("access", PhenixAccess.enabled()))
+
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         pendingWebPermission?.let { if (ok) it.grant(it.resources) else it.deny() }; pendingWebPermission = null
     }
@@ -79,6 +104,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() { web.evaluateJavascript("window.phenix&&phenix.emit('back',{})", null) }
         })
         listen()
+        intent.getStringExtra("req")?.let { startMedia(it) }
         if (prefs.contains("pairing")) runCatching { SyncService.start(this) }
         // HyperOS иногда не умеет открыть этот экран — тогда просто пропускаем
         runCatching {
@@ -90,7 +116,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupWeb() {
         // Страницы отдаются как https://appassets.androidplatform.net/… — так работают хранилище, звук и микрофон
-        val assets = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
+        // /live/screen.jpg — последний кадр экрана компьютера
+        val live = WebViewAssetLoader.PathHandler { _ ->
+            SyncService.screenFrame?.let { WebResourceResponse("image/jpeg", null, it.inputStream()).apply { responseHeaders = mapOf("Cache-Control" to "no-store") } }
+        }
+        val assets = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).addPathHandler("/live/", live).build()
         web.setBackgroundColor(0xFF121214.toInt())
         web.settings.apply {
             javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true
@@ -132,6 +162,12 @@ class MainActivity : AppCompatActivity() {
             val online = i.getBooleanExtra("online", false)
             if (online && i.getBooleanExtra("hello", false)) pairAnim?.success(i.getStringExtra("host") ?: "")
             emit("status", JSONObject().put("online", online).put("host", i.getStringExtra("host")).put("json", i.getStringExtra("json")))
+        }
+        on(SyncService.ACTION_EVENT) { i ->
+            val type = i.getStringExtra("type") ?: return@on
+            if (type == "req") startMedia(JSONObject(i.getStringExtra("json") ?: "{}").optString("what"))
+            else emit(type, JSONObject(i.getStringExtra("json") ?: "{}"))
+            if (type == "cam" || type == "mic") emitMedia()
         }
         on(SyncService.ACTION_CLIP) { i -> emit("clip", JSONObject().put("text", i.getStringExtra("text"))) }
         on(SyncService.ACTION_FILE) { i -> emit("file", JSONObject().put("name", i.getStringExtra("name")).put("path", i.getStringExtra("path")).put("size", i.getLongExtra("size", 0))) }
@@ -192,6 +228,26 @@ class MainActivity : AppCompatActivity() {
             window.statusBarColor = c; window.navigationBarColor = c; root.setBackgroundColor(c); web.setBackgroundColor(c)
             WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = light; isAppearanceLightNavigationBars = light }
         }
+        // ---------- экран ПК, камера, микрофон, показ экрана ----------
+        @JavascriptInterface fun screen(on: Boolean) =
+            SyncService.json(JSONObject().put("t", if (on) "screen_start" else "screen_stop").put("fps", 12))
+        @JavascriptInterface fun screenSeq(): Long = SyncService.screenSeq
+        @JavascriptInterface fun input(json: String) = SyncService.json(JSONObject(json).put("t", "input"))
+        @JavascriptInterface fun media(what: String, on: Boolean) { if (on) startMedia(what) else { Remote.stop(this@MainActivity, what); runOnUiThread { web.postDelayed({ emitMedia() }, 400) } } }
+        @JavascriptInterface fun mediaState() = emitMedia()
+        @JavascriptInterface fun accessOpen() = runOnUiThread {
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }
+        @JavascriptInterface fun appInfo() = runOnUiThread {
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+        }
+        // ---------- саундпад: звуки в микрофон компьютера ----------
+        @JavascriptInterface fun padUpload(id: String, b64: String) = SyncService.sendBytes("__pad__$id.wav", android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+        @JavascriptInterface fun padPlay(id: String, vol: Double, loop: Boolean) = SyncService.json(JSONObject().put("t", "pad_play").put("id", id).put("vol", vol).put("loop", loop))
+        @JavascriptInterface fun padStop(id: String) = SyncService.json(JSONObject().put("t", "pad_stop").apply { if (id.isNotEmpty()) put("id", id) })
+        @JavascriptInterface fun padMonitor(on: Boolean) = SyncService.json(JSONObject().put("t", "pad_monitor").put("on", on))
+        @JavascriptInterface fun padHas() = SyncService.json(JSONObject().put("t", "pad_has"))
+        @JavascriptInterface fun online(): Boolean = SyncService.isOnline()
         @JavascriptInterface fun exit() = runOnUiThread { moveTaskToBack(true) }
     }
 }

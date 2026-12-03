@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Phenix</title>
+<style>
+:root{--bg:#121214;--card:#1E1E21;--chip:#2A2A2E;--panel:#18181B;--text:#F5F5F7;--sub:#A3A3AA;--track:#2F2F34;--line:rgba(255,255,255,.08);--dock:rgba(40,40,44,.84);--acc:#2BD96B;--accSoft:rgba(43,217,107,.18);--r:28px;--red:#FF5A5F}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;overflow:hidden;transition:background-color .4s,color .4s;user-select:none}
+button,input{font:inherit;color:inherit;border:0;margin:0;background:none}
+button{cursor:pointer}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.spring{transition:transform .45s cubic-bezier(.34,1.56,.64,1),background-color .3s,color .3s,box-shadow .3s,opacity .25s}
+.press:active{transform:scale(.96)}
+.lift:hover{transform:translateY(-3px)}
+#wrap{display:flex;height:100%}
+main{flex:1;min-width:0;overflow:auto;padding:40px 44px 130px}
+.view{display:flex;flex-direction:column;gap:20px;animation:in .45s cubic-bezier(.22,1,.36,1) both}
+@keyframes in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+h1{margin:0;font-size:34px;font-weight:700;letter-spacing:-.8px}
+.status{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--sub);margin-top:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 4px var(--accSoft)}
+.dot.off{background:var(--red);box-shadow:none}
+.card{background:var(--card);border-radius:var(--r);padding:24px;transition:background-color .4s,border-radius .4s}
+.hint{font-size:13px;color:var(--sub);margin:0;line-height:1.5}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:20px}
+.rings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px}
+.ring{display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--sub)}
+.ring .o{position:relative;width:100%;aspect-ratio:1/1}
+.ring svg.r{position:absolute;inset:0;width:100%;height:100%}
+.ring .in{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.ring .v{font-size:16px;font-weight:600;color:var(--text)}
+.big{position:relative;min-height:260px;text-align:left;display:flex;flex-direction:column;justify-content:flex-end}
+.big .ico{position:absolute;top:24px;right:24px;width:84px;height:84px;border-radius:50%;background:var(--chip);display:flex;align-items:center;justify-content:center;color:var(--sub)}
+.big .num{font-size:104px;font-weight:500;line-height:.95;letter-spacing:-4px}
+.quick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.qa{display:flex;align-items:center;gap:14px;padding:20px;border-radius:calc(var(--r) - 6px);background:var(--card);font-size:15px;font-weight:500;text-align:left}
+.qa .i{width:44px;height:44px;border-radius:50%;background:var(--accSoft);color:var(--acc);display:flex;align-items:center;justify-content:center;flex:none}
+aside{width:340px;flex:none;background:var(--panel);box-shadow:inset 1px 0 0 var(--line);overflow:hidden;transition:width .5s cubic-bezier(.34,1.2,.64,1),background-color .4s}
+aside.shut{width:0}
+aside .in{width:340px;height:100%;overflow:auto;padding:40px 28px 120px;display:flex;flex-direction:column;gap:18px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{flex:1 1 auto;min-height:40px;min-width:40px;padding:0 12px;border-radius:12px;background:var(--chip);color:var(--sub);font-size:13px;font-weight:500}
+.chip.sel{background:var(--accSoft);color:var(--text);box-shadow:inset 0 0 0 1.5px var(--acc)}
+.sw{flex:0 0 40px;height:40px;border-radius:12px}.sw.sel{box-shadow:inset 0 0 0 3px var(--text)}
+#dock{position:fixed;bottom:26px;z-index:20;display:flex;gap:4px;padding:6px;border-radius:34px;background:var(--dock);backdrop-filter:blur(22px);box-shadow:0 14px 40px rgba(0,0,0,.28),inset 0 0 0 1px var(--line);transition:left .5s cubic-bezier(.34,1.3,.64,1),transform .5s cubic-bezier(.34,1.3,.64,1)}
+#dock button{height:52px;min-width:52px;border-radius:26px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:600;color:var(--sub)}
+#dock button.on{background:var(--accSoft);color:var(--acc);padding:0 18px}
+#toast{position:fixed;top:18px;left:50%;z-index:40;transform:translateX(-50%) translateY(-60px) scale(.85);opacity:0;background:#000;color:#F5F5F7;border-radius:24px;padding:12px 22px;font-size:14px;font-weight:500;display:flex;align-items:center;gap:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);transition:transform .5s cubic-bezier(.34,1.56,.64,1),opacity .25s}
+#toast.on{transform:translateX(-50%);opacity:1}
+#toast i{width:8px;height:8px;border-radius:50%;background:var(--acc)}
+#scrim{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .3s}
+#scrim.on{opacity:1;pointer-events:auto}
+#modal{position:fixed;left:50%;top:50%;z-index:31;width:560px;background:var(--card);border-radius:30px;padding:26px;transform:translate(-50%,-50%) scale(.92);opacity:0;pointer-events:none;transition:transform .45s cubic-bezier(.34,1.4,.64,1),opacity .25s}
+#modal.on{transform:translate(-50%,-50%);opacity:1;pointer-events:auto}
+.opt{border-radius:18px;background:var(--chip);padding:14px;display:flex;align-items:center;gap:10px;text-align:left}
+.opt.sel{background:var(--accSoft);box-shadow:inset 0 0 0 1.5px var(--acc)}
+.phone{width:224px;height:470px;border-radius:40px;background:#050506;padding:9px;box-shadow:0 20px 50px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.1);flex:none}
+.phone .scr{width:100%;height:100%;border-radius:32px;overflow:hidden;background:#121214;display:flex;align-items:center;justify-content:center;position:relative}
+.phone img{width:100%;height:100%;object-fit:contain;cursor:crosshair}
+.btn{min-height:46px;padding:0 18px;border-radius:calc(var(--r) - 10px);background:var(--chip);font-size:14px;font-weight:600}
+.btn.pri{background:var(--acc);color:#07140C}
+.file{display:flex;align-items:center;gap:16px;padding:16px 0;border-top:1px solid var(--line);width:100%;text-align:left}
+.file:first-child{border-top:0}
+.fic{width:46px;height:46px;border-radius:14px;background:var(--accSoft);color:var(--acc);display:flex;align-items:center;justify-content:center;flex:none}
+</style>
+</head>
+<body>
+<div id="toast" role="status"><i></i><span id="toastT"></span></div>
+<div id="wrap"><main id="main"></main><aside id="panel"><div class="in" id="panelIn"></div></aside></div>
+<nav id="dock" aria-label="Разделы"></nav>
+<div id="scrim"></div><div id="modal" role="dialog" aria-modal="true"></div>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const api = () => (window.pywebview && window.pywebview.api) || null;
+const call = (m, ...a) => { const x = api(); return x && x[m] ? x[m](...a) : Promise.resolve(null); };
+const DEF = { theme: 'graphite', accent: '#2BD96B', radius: 28, dockPos: 'center', labels: true, layout: 'both', slots: ['pbat', 'pmem', 'cpu', 'ram'], big: 'pbat', panel: false };
+const S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('phenix.pc') || '{}'));
+const save = () => localStorage.setItem('phenix.pc', JSON.stringify(S));
+const L = { view: 'home', online: false, phone: {}, pc: {}, files: [], mirror: null, mirrorOn: false, cam: false, mic: false, host: '' };
+const THEMES = {
+  graphite: { name: 'Графит', bg: '#121214', card: '#1E1E21', chip: '#2A2A2E', panel: '#18181B', text: '#F5F5F7', sub: '#A3A3AA', track: '#2F2F34', dock: 'rgba(40,40,44,.84)', line: 'rgba(255,255,255,.08)' },
+  amoled: { name: 'Чёрная', bg: '#000', card: '#161618', chip: '#232326', panel: '#0C0C0D', text: '#F5F5F7', sub: '#A3A3AA', track: '#29292D', dock: 'rgba(30,30,33,.86)', line: 'rgba(255,255,255,.1)' },
+  light: { name: 'Светлая', bg: '#EEEEF2', card: '#FFFFFF', chip: '#EDEDF1', panel: '#F7F7FA', text: '#121214', sub: '#5C5C64', track: '#E2E2E8', dock: 'rgba(255,255,255,.9)', line: 'rgba(0,0,0,.08)' }
+};
+const ACCENTS = ['#2BD96B', '#0A84FF', '#FF9F0A', '#BF5AF2', '#FF375F'];
+const hexA = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const svg = (d, s = 22) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const I = { phone: 'M7 3h10v18H7zM11 18h2', disk: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3v12c0 1.7-3.6 3-8 3s-8-1.3-8-3zM4 6c0 1.7 3.6 3 8 3s8-1.3 8-3M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3', wifi: 'M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01',
+  cpu: 'M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z', ram: 'M3 7h18v9H3zM7 16v3M11 16v3M15 16v3M7 10v3M11 10v3M15 10v3', gpu: 'M2 6h20v11H2zM6 17v3M15 11.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', none: 'M12 8v8M8 12h8',
+  home: 'M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z', files: 'M3 6a1 1 0 0 1 1-1h5l2 2.5h9a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', design: 'M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-1.1-.9-1.5-.9-2.5 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5C21 6.3 17 3 12 3z',
+  ring: 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0', up: 'M12 16V4M7 9l5-5 5 5M4 20h16', clip: 'M9 4h6v3H9zM7 5.5H5V21h14V5.5h-2', mute: 'M4 9h4l5-4v14l-5-4H4zM17 9l4 6M21 9l-4 6', doc: 'M6 3h8l4 4v14H6zM14 3v4h4', qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2z',
+  back: 'M15 5l-7 7 7 7', cam: 'M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z', mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3' };
+const MET = {
+  pbat: { name: 'Батарея телефона', icon: I.phone, v: () => L.phone.bat, unit: '%', sub: () => L.phone.charging ? 'Заряжается' : 'От батареи', bad: (v) => v < 20 },
+  pmem: { name: 'Память телефона', icon: I.disk, v: () => L.phone.storage, unit: '%', sub: () => L.phone.storageFree != null ? `${L.phone.storageFree} ГБ свободно` : '' },
+  wifi: { name: 'Сигнал Wi‑Fi', icon: I.wifi, v: () => L.phone.wifi, unit: '%', sub: (v) => v == null ? 'Телефон не в Wi‑Fi' : v > 70 ? 'Отличный сигнал' : v > 40 ? 'Хороший сигнал' : 'Слабый сигнал', bad: (v) => v < 30 },
+  cpu: { name: 'Процессор ПК', icon: I.cpu, v: () => L.pc.cpu, unit: '%', sub: () => 'Нагрузка процессора' },
+  ram: { name: 'Память ПК', icon: I.ram, v: () => L.pc.ram, unit: '%', sub: () => L.pc.ramTotal ? `${(L.pc.ram / 100 * L.pc.ramTotal).toFixed(1).replace('.', ',')} из ${L.pc.ramTotal} ГБ` : '' },
+  gpu: { name: 'Видеокарта', icon: I.gpu, v: () => L.pc.gpu, unit: '%', sub: (v) => v == null ? 'Только для NVIDIA' : 'Нагрузка видеокарты' }
+};
+const ORDER = Object.keys(MET);
+const val = (k) => { const v = MET[k].v(); return v == null ? null : Math.round(v); };
+const isBad = (k, v) => v != null && (MET[k].bad ? MET[k].bad(v) : v > 88);
+
+function applyTheme() {
+  const t = THEMES[S.theme], r = document.documentElement.style;
+  for (const k of ['bg', 'card', 'chip', 'panel', 'text', 'sub', 'track', 'dock', 'line']) r.setProperty('--' + k, t[k]);
+  r.setProperty('--acc', S.accent); r.setProperty('--accSoft', hexA(S.accent, .18)); r.setProperty('--r', S.radius + 'px');
+}
+let toastT;
+function toast(t, ms = 2600) { $('#toastT').textContent = t; $('#toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('#toast').classList.remove('on'), ms); }
+
+function dock() {
+  const d = $('#dock'), panelW = S.panel ? 340 : 0;
+  const pos = { left: ['48px', '0'], center: [`calc((100% - ${panelW}px) / 2)`, '-50%'], right: [`calc(100% - ${panelW + 48}px)`, '-100%'] }[S.dockPos];
+  d.style.left = pos[0]; d.style.transform = `translateX(${pos[1]})`;
+  d.innerHTML = [['home', 'Обзор', I.home], ['phone', 'Телефон', I.phone], ['files', 'Файлы', I.files], ['design', 'Оформление', I.design]].map(([id, n, ic]) => {
+    const on = id === 'design' ? S.panel : L.view === id;
+    return `<button class="spring press ${on ? 'on' : ''}" data-go="${id}" aria-label="${n}">${svg(ic, 23)}${S.labels && on ? `<span>${n}</span>` : ''}</button>`; }).join('');
+}
+
+function head(title) {
+  return `<div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px"><div><h1>${title}</h1>
+   <div class="status"><span class="dot ${L.online ? '' : 'off'}"></span>${L.online ? esc(L.phone.model || 'Телефон') + ' на связи, канал зашифрован' : 'Телефон не подключён'}</div></div>
+   ${L.online ? '' : `<button class="btn pri spring press" data-act="pair">Подключить телефон (QR)</button>`}</div>`;
+}
+const ringHTML = (k, i) => { const e = k === 'none', v = e ? null : val(k);
+  return `<button class="ring spring press" data-pick="${i}" aria-label="${e ? 'Добавить показатель' : MET[k].name}"><span class="o"><svg class="r" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="none" stroke="var(--track)" stroke-width="6"/>
+   <circle cx="50" cy="50" r="43" fill="none" stroke="${isBad(k, v) ? 'var(--red)' : 'var(--acc)'}" stroke-width="6" stroke-linecap="round" stroke-dasharray="270.2" stroke-dashoffset="${270.2 * (1 - Math.min(1, (v || 0) / 100))}" transform="rotate(-90 50 50)" style="transition:stroke-dashoffset .9s cubic-bezier(.22,1,.36,1),stroke .4s;opacity:${e ? 0 : 1}"/></svg>
+   <span class="in">${svg(e ? I.none : MET[k].icon, 34)}${e ? '' : `<span class="v">${v == null ? '—' : v + MET[k].unit}</span>`}</span></span><span style="font-size:13px;text-align:center">${e ? 'Добавить' : MET[k].name}</span></button>`; };
+
+function vHome() {
+  const b = MET[S.big], bv = val(S.big), both = S.layout === 'both';
+  return `${head('Мой телефон')}<p class="hint">Нажмите на виджет, чтобы выбрать показатель</p>
+  <div class="grid">${S.layout !== 'big' ? `<div class="card rings" style="grid-column:span ${both ? 8 : 12}">${S.slots.map(ringHTML).join('')}</div>` : ''}
+   ${S.layout !== 'grid' ? `<button class="card big spring press" data-act="pickbig" style="grid-column:span ${both ? 4 : 12};text-align:left"><span class="ico">${svg(b.icon, 34)}</span><span style="position:absolute;top:28px;left:28px;font-size:14px;color:var(--sub)">${b.name}</span>
+    <span style="display:flex;align-items:baseline;gap:8px"><span class="num" style="color:${isBad(S.big, bv) ? 'var(--red)' : ''}">${bv == null ? '—' : bv}</span><span style="font-size:34px">${b.unit}</span></span><span style="font-size:17px;color:var(--sub);margin-top:8px">${b.sub(bv)}</span></button>` : ''}</div>
+  <div class="quick">${[['ring', 'Найти телефон', I.ring], ['file', 'Отправить файл', I.up], ['clip', 'Буфер обмена', I.clip], ['silent', 'Без звука', I.mute]].map(([a, n, ic]) => `<button class="qa spring press lift" data-act="${a}"><span class="i">${svg(ic, 21)}</span>${n}</button>`).join('')}</div>`;
+}
+
+function vPhone() {
+  return `${head('Телефон')}<div style="display:flex;gap:24px;align-items:flex-start">
+   <div style="display:flex;flex-direction:column;align-items:center;gap:12px"><div class="phone"><div class="scr" id="mirrorBox">${L.mirror ? `<img id="mirror" src="${L.mirror}" alt="Экран телефона">` : `<p class="hint" style="text-align:center;padding:0 22px">${L.mirrorOn ? 'Жду картинку с телефона…' : 'Экран телефона не показывается. Нажмите «Показать экран» — телефон спросит разрешение.'}</p>`}</div></div>
+    <div style="display:flex;gap:8px">${[['back', 'Назад', I.back], ['home', 'Домой', 'M12 12m-6 0a6 6 0 1 0 12 0a6 6 0 1 0-12 0'], ['recents', 'Недавние', 'M6 6h12v12H6z']].map(([k, n, ic]) => `<button class="btn spring press" data-nav="${k}" aria-label="${n}" style="width:48px;padding:0;display:flex;align-items:center;justify-content:center">${svg(ic, 20)}</button>`).join('')}
+    <button class="btn ${L.mirrorOn ? '' : 'pri'} spring press" data-act="mirror">${L.mirrorOn ? 'Скрыть экран' : 'Показать экран'}</button></div>
+    <p class="hint" style="max-width:260px;text-align:center">Нажатия по экрану работают, если на телефоне включено «Управление Phenix» в специальных возможностях.</p></div>
+   <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:16px">
+    <div class="card" style="display:flex;gap:18px;align-items:center"><span class="fic" style="width:56px;height:56px;border-radius:50%">${svg(I.cam, 26)}</span><div style="flex:1"><b style="font-size:17px">Телефон как веб-камера</b><p class="hint">${L.cam ? 'Камера телефона идёт в «Phenix Camera».' : 'В Zoom, Discord, Telegram и OBS выберите камеру «Phenix Camera».'}</p></div><button class="btn ${L.cam ? '' : 'pri'} spring press" data-act="cam">${L.cam ? 'Выключить' : 'Включить'}</button></div>
+    <div class="card" style="display:flex;gap:18px;align-items:center"><span class="fic" style="width:56px;height:56px;border-radius:50%">${svg(I.mic, 26)}</span><div style="flex:1"><b style="font-size:17px">Телефон как микрофон</b><p class="hint">${L.mic ? 'Голос с телефона идёт в «CABLE Output».' : 'В программах выберите микрофон «CABLE Output (VB-Audio)». Туда же идут звуки саундпада.'}</p></div><button class="btn ${L.mic ? '' : 'pri'} spring press" data-act="mic">${L.mic ? 'Выключить' : 'Включить'}</button></div>
+    <p class="hint">Камеру и микрофон включает телефон: при нажатии на телефоне откроется нужный экран. Android требует, чтобы это подтверждали на самом телефоне.</p>
+   </div></div>`;
+}
+function vFiles() {
+  return `${head('Файлы')}<div style="display:flex;gap:12px"><button class="btn pri spring press" data-act="file">Отправить файл на телефон</button><button class="btn spring press" data-act="folder">Открыть папку Phenix</button></div>
+  <div class="card" style="padding:8px 28px">${L.files.length ? L.files.map((f) => `<button class="file" data-open="${esc(f.path)}"><span class="fic">${svg(I.doc)}</span><span style="flex:1;min-width:0"><b style="display:block">${esc(f.name)}</b><span class="hint">${f.size}</span></span><span class="hint">${f.from}</span></button>`).join('') : '<p class="hint" style="padding:16px 0">Файлы с телефона появятся здесь и в папке Phenix/inbox. Чтобы отправить файл на телефон, нажмите кнопку выше или положите его в Phenix/outbox.</p>'}</div>`;
+}
+function panel() {
+  $('#panel').classList.toggle('shut', !S.panel);
+  const ch = (t, on, k, v) => `<button class="chip spring press ${on ? 'sel' : ''}" data-set="${k}" data-val='${JSON.stringify(v)}'>${t}</button>`;
+  const g = (t, o) => `<div style="display:flex;flex-direction:column;gap:10px"><span style="font-size:13px;font-weight:600;color:var(--sub)">${t}</span><div class="chips">${o}</div></div>`;
+  $('#panelIn').innerHTML = `<h2 style="margin:0;font-size:22px">Оформление</h2>
+   ${g('Тема', Object.entries(THEMES).map(([k, t]) => ch(t.name, S.theme === k, 'theme', k)).join(''))}
+   ${g('Цвет акцента', ACCENTS.map((c) => `<button class="sw spring press ${S.accent === c ? 'sel' : ''}" style="background:${c}" data-set="accent" data-val='"${c}"' aria-label="Цвет"></button>`).join(''))}
+   ${g('Скругление', [[30, 'Мягкое'], [20, 'Среднее'], [12, 'Строгое']].map(([v, n]) => ch(n, S.radius === v, 'radius', v)).join(''))}
+   ${g('Панель: положение', [['left', 'Слева'], ['center', 'По центру'], ['right', 'Справа']].map(([v, n]) => ch(n, S.dockPos === v, 'dockPos', v)).join(''))}
+   ${g('Панель: подписи', [[false, 'Только значки'], [true, 'С подписью']].map(([v, n]) => ch(n, S.labels === v, 'labels', v)).join(''))}
+   ${g('Виджеты', [['grid', 'Кольца'], ['big', 'Одно число'], ['both', 'Оба']].map(([v, n]) => ch(n, S.layout === v, 'layout', v)).join(''))}
+   <button class="btn spring press" data-act="pair" style="text-align:left">Подключить другой телефон (QR)</button>
+   <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub);text-align:left">Сбросить оформление</button>`;
+}
+function render() { $('#main').innerHTML = `<div class="view">${{ home: vHome, phone: vPhone, files: vFiles }[L.view]()}</div>`; dock(); panel(); }
+function refresh() { if (L.view === 'home') render(); }   // живые числа
+
+let pickFor = null;
+function picker(slot) {
+  pickFor = slot; const cur = slot === 'big' ? S.big : S.slots[slot];
+  const keys = slot === 'big' ? ORDER : ORDER.concat(['none']);
+  $('#modal').innerHTML = `<div style="font-size:19px;font-weight:600;margin-bottom:16px">${slot === 'big' ? 'Что показывать в большом виджете' : 'Что показывать в кольце'}</div>
+   <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${keys.map((k) => `<button class="opt spring press ${k === cur ? 'sel' : ''}" data-choose="${k}"><span style="color:var(--acc)">${svg(k === 'none' ? I.none : MET[k].icon)}</span><span><b style="display:block;font-size:14px;font-weight:500">${k === 'none' ? 'Пусто' : MET[k].name}</b><span style="font-size:12px;color:var(--sub)">${k === 'none' ? 'Убрать' : (val(k) ?? '—') + (val(k) == null ? '' : MET[k].unit)}</span></span></button>`).join('')}</div>`;
+  $('#modal').classList.add('on'); $('#scrim').classList.add('on');
+}
+const closeModal = () => { $('#modal').classList.remove('on'); $('#scrim').classList.remove('on'); };
+
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-nav]'); if (!t) return;
+  if (t.dataset.go) { if (t.dataset.go === 'design') { S.panel = !S.panel; save(); dock(); panel(); } else { L.view = t.dataset.go; render(); } return; }
+  if (t.dataset.set) { S[t.dataset.set] = JSON.parse(t.dataset.val); save(); applyTheme(); return render(); }
+  if (t.dataset.pick != null) return picker(+t.dataset.pick);
+  if (t.dataset.choose) { if (pickFor === 'big') S.big = t.dataset.choose; else S.slots[pickFor] = t.dataset.choose; save(); closeModal(); return render(); }
+  if (t.dataset.open) return call('open_file', t.dataset.open);
+  if (t.dataset.nav) return call('phone_nav', t.dataset.nav);
+  const a = t.dataset.act;
+  if (a === 'pickbig') picker('big');
+  else if (a === 'pair') call('pair');
+  else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); }
+  else if (a === 'folder') call('open_folder');
+  else if (a === 'file') { const n = await call('send_file'); if (n) toast(`Отправляю на телефон: ${n}`); }
+  else if (a === 'clip') { await call('send_clip'); toast('Буфер обмена отправлен на телефон'); }
+  else if (a === 'ring') { await call('phone', 'ring'); toast('Телефон звонит'); }
+  else if (a === 'silent') { await call('phone', 'silent'); toast('Звук на телефоне выключен'); }
+  else if (a === 'mirror' || a === 'cam' || a === 'mic') {
+    const key = a === 'mirror' ? 'mirrorOn' : a; const on = !L[key];
+    await call('request', a, on); toast(on ? 'Подтвердите на телефоне' : 'Выключаю'); if (!on) { L[key] = false; if (a === 'mirror') L.mirror = null; render(); }
+  }
+});
+$('#scrim').addEventListener('click', closeModal);
+// нажатия по экрану телефона → касания на телефоне
+document.addEventListener('mouseup', (e) => {
+  const img = e.target.closest('#mirror'); if (!img) return;
+  const r = img.getBoundingClientRect(), nw = img.naturalWidth, nh = img.naturalHeight, k = Math.min(r.width / nw, r.height / nh);
+  const ox = (r.width - nw * k) / 2, oy = (r.height - nh * k) / 2;
+  const x = (e.clientX - r.left - ox) / (nw * k), y = (e.clientY - r.top - oy) / (nh * k);
+  if (x >= 0 && x <= 1 && y >= 0 && y <= 1) call('phone_tap', x, y);
+});
+
+window.phenix = {
+  emit(type, d) {
+    if (type === 'pc') { L.pc = d; refresh(); }
+    else if (type === 'phone') { L.phone = Object.assign(L.phone, d); refresh(); }
+    else if (type === 'online') { const was = L.online; L.online = d.online; if (d.model) L.phone.model = d.model; if (!d.online) { L.mirrorOn = L.cam = L.mic = false; L.mirror = null; } render(); if (was !== L.online) toast(L.online ? 'Телефон подключён' : 'Телефон отключился'); }
+    else if (type === 'files') { L.files = d; if (L.view === 'files') render(); }
+    else if (type === 'toast') toast(d.text, d.ms || 2600);
+    else if (type === 'media') { Object.assign(L, d); if (L.view === 'phone') render(); }
+    else if (type === 'mirror') { L.mirror = d; L.mirrorOn = true; const img = $('#mirror'); if (img) img.src = d; else if (L.view === 'phone') render(); }
+    else if (type === 'show') { L.view = d.view || L.view; render(); }
+  }
+};
+applyTheme(); render();
+window.addEventListener('pywebviewready', () => call('ready'));
+</script>
+</body>
+</html>

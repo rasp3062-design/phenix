@@ -1,7 +1,8 @@
 /* Phenix — интерфейс телефона. Связь с ПК делает приложение (Native), здесь только экраны. */
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
-const N = window.Native || { cmd: () => '', pickFile() {}, sendClip() {}, pair() {}, openFile() {}, vibrate() {}, orient() {}, keepOn() {}, ready() {} };
+const N = window.Native || { cmd: () => '', pickFile() {}, sendClip() {}, pair() {}, openFile() {}, vibrate() {}, orient() {}, keepOn() {}, ready() {},
+  screen() {}, screenSeq: () => 0, input() {}, media() {}, mediaState() {}, accessOpen() {}, appInfo() {}, padUpload() {}, padPlay() {}, padStop() {}, padMonitor() {}, padHas() {}, online: () => false };
 const vib = (ms) => { try { N.vibrate(ms); } catch (e) {} };
 
 // ---------- настройки (сохраняются) ----------
@@ -11,7 +12,7 @@ const save = () => localStorage.setItem('phenix.ui', JSON.stringify(S));
 
 // ---------- живое состояние ----------
 const L = { view: 'home', paired: false, online: false, host: 'Компьютер', m: {}, shown: {}, files: JSON.parse(localStorage.getItem('phenix.files') || '[]'),
-  op: null, phone: { charging: false, level: 0 } };
+  op: null, phone: { charging: false, level: 0 }, media: { cam: false, mic: false, mirror: false, access: false } };
 
 const THEMES = {
   graphite: { name: 'Графит', bg: '#121214', card: '#1E1E21', chip: '#2A2A2E', text: '#F5F5F7', sub: '#A3A3AA', track: '#2F2F34', dock: 'rgba(40,40,44,.82)', line: 'rgba(255,255,255,.08)' },
@@ -51,6 +52,11 @@ const I = {
   standby: 'M3 7h18v10H3zM12 9.5V12l1.5 1.5',
   pad: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   check: 'M5 12l5 5 9-10',
+  monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
+  cam: 'M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z',
+  mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
+  phone: 'M7 3h10v18H7zM11 18h2',
+  hand: 'M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11.5v-2a1.5 1.5 0 0 1 3 0V12M14 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.5a6 6 0 0 1-5.2-3L3.6 15a1.5 1.5 0 0 1 2.6-1.5L8 16',
   qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2'
 };
 const svg = (d, s = 22, w = 1.8) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -181,7 +187,13 @@ function vRemote() {
     <span class="ic" style="background:${hexA(r.hold ? '#FF5A5F' : S.accent, .15)};color:${r.hold ? '#FF5A5F' : 'var(--acc)'}">${svg(r.ic)}</span>
     <span><b style="display:block;font-size:16px">${r.name}</b><span style="font-size:12px;color:var(--sub)">${r.hint}</span></span></button>`).join('')}</div>
   ${op ? `<div class="card" style="display:flex;flex-direction:column;gap:12px" role="status"><b>${op.kind === 'restart' ? 'Перезагрузка компьютера' : 'Выключение компьютера'}</b>${steps}</div>` : ''}
-  <button class="btn spring press" data-act="cancel" style="color:var(--sub)">Отменить выключение</button>`;
+  <button class="btn spring press" data-act="cancel" style="color:var(--sub)">Отменить выключение</button>
+  <h2 style="margin:10px 0 0;font-size:20px">Компьютер и телефон</h2>
+  <button class="navcard spring press" data-act="pcscreen"><span class="fic">${svg(I.monitor)}</span><span style="flex:1"><b style="display:block;font-size:15px">Экран компьютера</b><span class="hint" style="margin:0">Смотреть и управлять пальцем</span></span></button>
+  ${[['cam', 'Камера для ПК', 'В программах выберите «Phenix Camera»', I.cam], ['mic', 'Микрофон для ПК', 'В программах выберите «CABLE Output»', I.mic], ['mirror', 'Мой экран на ПК', 'Экран телефона в окне Phenix на компьютере', I.phone]]
+    .map(([k, n, h, ic]) => { const on = L.media[k]; return `<button class="navcard spring press" data-media="${k}" aria-pressed="${on}"><span class="fic">${svg(ic)}</span><span style="flex:1;min-width:0"><b style="display:block;font-size:15px">${n}</b><span class="hint" style="margin:0">${on ? 'Включено' : h}</span></span>
+      <span style="flex:none;width:46px;height:28px;border-radius:14px;background:${on ? 'var(--acc)' : 'var(--track)'};position:relative;transition:background .3s"><i style="position:absolute;top:3px;left:${on ? 21 : 3}px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .35s cubic-bezier(.34,1.56,.64,1)"></i></span></button>`; }).join('')}
+  <button class="navcard spring press" data-act="access"><span class="fic">${svg(I.hand)}</span><span style="flex:1"><b style="display:block;font-size:15px">Управление телефоном с ПК</b><span class="hint" style="margin:0">${L.media.access ? 'Включено: с компьютера можно нажимать на экран' : 'Включите «Управление Phenix» в специальных возможностях. Если пункт серый — в «О приложении» нажмите ⋮ → «Разрешить ограниченные настройки»'}</span></span></button>`;
 }
 
 function vDesign() {
@@ -228,7 +240,7 @@ function live(force) {
 
 // ---------- нажатия ----------
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-cmd]');
+  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-cmd],[data-media]');
   if (!t) return;
   if (t.dataset.go) return go(t.dataset.go);
   if (t.dataset.set) { S[t.dataset.set] = JSON.parse(t.dataset.val); save(); applyTheme(); vib(6); return render(); }
@@ -242,6 +254,7 @@ document.addEventListener('click', (e) => {
   }
   if (t.dataset.open != null) { const f = L.files[+t.dataset.open]; if (f) N.openFile(f.path); return; }
   if (t.dataset.cmd && !t.dataset.hold) { send(t.dataset.cmd); return; }
+  if (t.dataset.media) { const k = t.dataset.media, on = !L.media[k]; vib(10); N.media(k, on); if (!on) { L.media[k] = false; render(); } return; }
   const a = t.dataset.act;
   if (a === 'pair') N.pair();
   else if (a === 'pickbig') picker('big');
@@ -252,6 +265,8 @@ document.addEventListener('click', (e) => {
   else if (a === 'cancel') send('cancel');
   else if (a === 'standby') Standby.open(ctx);
   else if (a === 'pad') Soundpad.open(ctx);
+  else if (a === 'pcscreen') PcScreen.open(ctx);
+  else if (a === 'access') { if (L.media.access) island('Управление уже включено'); else N.accessOpen(); }
   else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); island('Оформление сброшено'); }
 });
 $('#scrim').addEventListener('click', closeSheet);
@@ -306,7 +321,12 @@ window.phenix = {
       if (msg) island(msg, 3500);
     }
     else if (type === 'phone') { L.phone = d; autoStandby(); Standby.update && Standby.update(L); }
-    else if (type === 'back') { if (Standby.isOpen()) Standby.close(); else if (Soundpad.isOpen()) Soundpad.close(); else if (L.view !== 'home' && L.online) go('home'); else N.exit && N.exit(); }
+    else if (type === 'media') { L.media = Object.assign(L.media, d); if (L.view === 'remote') render(); }
+    else if (type === 'toast') island(d.text, 3500);
+    else if (type === 'cam' && d.err) island('Камера: ' + d.err, 4500);
+    else if (type === 'mic' && d.err) island(d.err, 5000);
+    else if (type === 'pad_has' || type === 'pad_err') Soundpad.event(type, d);
+    else if (type === 'back') { if (PcScreen.isOpen()) PcScreen.close(); else if (Standby.isOpen()) Standby.close(); else if (Soundpad.isOpen()) Soundpad.close(); else if (L.view !== 'home' && L.online) go('home'); else N.exit && N.exit(); }
   }
 };
 
@@ -314,7 +334,7 @@ window.phenix = {
 let autoOpened = false;
 function autoStandby() {
   const land = innerWidth > innerHeight;
-  if (land && L.phone.charging && !Standby.isOpen() && !Soundpad.isOpen()) { autoOpened = true; Standby.open(ctx, true); }
+  if (land && L.phone.charging && !Standby.isOpen() && !Soundpad.isOpen() && !PcScreen.isOpen()) { autoOpened = true; Standby.open(ctx, true); }
   else if (autoOpened && Standby.isOpen() && (!land || !L.phone.charging)) { autoOpened = false; Standby.close(); }
 }
 addEventListener('resize', autoStandby);

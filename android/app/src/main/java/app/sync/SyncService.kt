@@ -29,6 +29,24 @@ class SyncService : Service() {
         const val ACTION_CLIP = "app.sync.CLIP"
         const val ACTION_FILE = "app.sync.FILE"
         const val ACTION_CMD = "app.sync.CMD"      // extras: id, a, stage, err
+        const val ACTION_EVENT = "app.sync.EVENT"  // extras: type, json — всё остальное для интерфейса
+        private val audio = LinkedBlockingQueue<ByteArray>(25)                 // ~0,5 с голоса, дальше старое выкидываем
+        private val media = LinkedBlockingQueue<Pair<Char, ByteArray>>(3)      // кадры камеры и экрана: держим только свежие
+        @Volatile var screenFrame: ByteArray? = null                           // последний кадр экрана ПК
+        @Volatile var screenSeq = 0L
+        @Volatile var app: Context? = null
+
+        fun json(o: JSONObject) { queue.offer(o.toString().toByteArray()) }
+        fun sendAudio(pcm: ByteArray) { if (online && !audio.offer(pcm)) { audio.poll(); audio.offer(pcm) } }
+        fun sendMedia(kind: Char, jpeg: ByteArray) { if (online && !media.offer(kind to jpeg)) { media.poll(); media.offer(kind to jpeg) } }
+
+        /** Отправить файл из памяти (звуки саундпада). */
+        fun sendBytes(name: String, data: ByteArray) {   // сразу в очередь: следующая команда «играй» уйдёт после файла
+            queue.put(JSONObject().put("t", "file_start").put("name", name).toString().toByteArray())
+            var i = 0
+            while (i < data.size) { val n = minOf(49152, data.size - i); queue.put(byteArrayOf(1) + data.copyOfRange(i, i + n)); i += n }
+            queue.put(JSONObject().put("t", "file_end").toString().toByteArray())
+        }
         private const val CH = "phenix"
         private val queue = LinkedBlockingQueue<ByteArray>(256)
         private val pending = ConcurrentHashMap<String, Cmd>()   // команды без ответа «принято»
@@ -77,6 +95,7 @@ class SyncService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        app = applicationContext
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH, "Phenix", NotificationManager.IMPORTANCE_LOW))
         startForeground(1, NotificationCompat.Builder(this, CH).setContentTitle("Phenix")
@@ -125,7 +144,7 @@ class SyncService : Service() {
                 online = true; pause = 1000L; reset = false
                 pending.values.forEach { it.tries = 0; push(it) }   // всё, что не дошло до обрыва, — отправить снова
                 val writer = Thread { writeLoop(s) }.apply { isDaemon = true; start() }
-                try { readLoop(s) } finally { online = false; writer.interrupt(); broadcastStatus(false) }
+                try { readLoop(s) } finally { online = false; writer.interrupt(); broadcastStatus(false); screenFrame = null; audio.clear(); media.clear() }
             } catch (e: Exception) {
                 online = false
             }
@@ -137,12 +156,16 @@ class SyncService : Service() {
 
     private fun writeLoop(s: Session) {
         try {
-            var lastPing = 0L
+            var lastPing = 0L; var lastPhone = 0L
             while (!Thread.currentThread().isInterrupted) {
                 if (reset) { reset = false; s.wire.close(); return }
-                val item = queue.poll(1, TimeUnit.SECONDS)
+                var busy = false
+                audio.poll()?.let { s.send('A', it); busy = true }
+                media.poll()?.let { s.send(it.first, it.second); busy = true }
+                val item = if (busy) queue.poll() else queue.poll(15, TimeUnit.MILLISECONDS)
                 if (item != null) { if (item[0] == 1.toByte()) s.send('B', item.copyOfRange(1, item.size)) else s.send('J', item) }
                 val now = SystemClock.elapsedRealtime()
+                if (now - lastPhone > 10_000) { lastPhone = now; runCatching { s.send('J', Phone.status(this).toString().toByteArray()) } }
                 if (now - lastPing > 10_000) { s.send('J', """{"t":"ping"}""".toByteArray()); lastPing = now }
                 // нет ответа «принято» 3 секунды — повторяем, до 5 раз
                 pending.values.filter { now - it.sentAt > 3000 }.forEach {
@@ -157,6 +180,7 @@ class SyncService : Service() {
         while (true) {
             val (kind, data) = s.recv()
             if (kind == 'B') { out?.write(data); continue }
+            if (kind == 'S') { screenFrame = data; screenSeq++; continue }
             val m = JSONObject(String(data))
             when (m.optString("t")) {
                 "hello" -> sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер")))
@@ -168,6 +192,11 @@ class SyncService : Service() {
                     cmdEvent(id, m.optString("a"), stage, m.optString("err"))
                     if (stage == "done" && m.optString("a") == "restart") send(JSONObject().put("t", "seen").put("id", id).toString().toByteArray())
                 }
+                "phone_cmd" -> when (m.optString("a")) { "ring" -> Phone.ring(this); "silent" -> Phone.silent(this); "stop" -> Phone.stopRing() }
+                "tap" -> PhenixAccess.tap(m.optDouble("x"), m.optDouble("y"))
+                "nav" -> PhenixAccess.nav(m.optString("k"))
+                "req" -> Remote.request(this, m.optString("what"), m.optBoolean("on"))
+                "cam", "mic", "pad_err", "pad_has" -> event(m.optString("t"), m)
                 "clip" -> sendBroadcast(Intent(ACTION_CLIP).setPackage(packageName).putExtra("text", m.optString("text")))
                 "file_start" -> { name = File(m.optString("name", "file")).name; out = FileOutputStream(File(getExternalFilesDir(null), name)) }
                 "file_end" -> {
@@ -178,6 +207,9 @@ class SyncService : Service() {
             }
         }
     }
+
+    private fun event(type: String, m: JSONObject) =
+        sendBroadcast(Intent(ACTION_EVENT).setPackage(packageName).putExtra("type", type).putExtra("json", m.toString()))
 
     private fun cmdEvent(id: String, a: String, stage: String, err: String) =
         sendBroadcast(Intent(ACTION_CMD).setPackage(packageName).putExtra("id", id).putExtra("a", a).putExtra("stage", stage).putExtra("err", err))
