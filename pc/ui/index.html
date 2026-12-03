@@ -79,7 +79,7 @@ const call = (m, ...a) => { const x = api(); return x && x[m] ? x[m](...a) : Pro
 const DEF = { theme: 'graphite', accent: '#2BD96B', radius: 28, dockPos: 'center', labels: true, layout: 'both', slots: ['pbat', 'pmem', 'cpu', 'ram'], big: 'pbat', panel: false };
 const S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('phenix.pc') || '{}'));
 const save = () => localStorage.setItem('phenix.pc', JSON.stringify(S));
-const L = { island: true, view: 'home', online: false, phone: {}, pc: {}, files: [], mirror: null, mirrorOn: false, cam: false, mic: false, host: '' };
+const L = { island: 'phenix', view: 'home', online: false, phone: {}, pc: {}, files: [], mirror: null, mirrorOn: false, cam: false, mic: false, host: '' };
 const THEMES = {
   graphite: { name: 'Графит', bg: '#121214', card: '#1E1E21', chip: '#2A2A2E', panel: '#18181B', text: '#F5F5F7', sub: '#A3A3AA', track: '#2F2F34', dock: 'rgba(40,40,44,.84)', line: 'rgba(255,255,255,.08)' },
   amoled: { name: 'Чёрная', bg: '#000', card: '#161618', chip: '#232326', panel: '#0C0C0D', text: '#F5F5F7', sub: '#A3A3AA', track: '#29292D', dock: 'rgba(30,30,33,.86)', line: 'rgba(255,255,255,.1)' },
@@ -174,8 +174,8 @@ function panel() {
    ${g('Панель: положение', [['left', 'Слева'], ['center', 'По центру'], ['right', 'Справа']].map(([v, n]) => ch(n, S.dockPos === v, 'dockPos', v)).join(''))}
    ${g('Панель: подписи', [[false, 'Только значки'], [true, 'С подписью']].map(([v, n]) => ch(n, S.labels === v, 'labels', v)).join(''))}
    ${g('Виджеты', [['grid', 'Кольца'], ['big', 'Одно число'], ['both', 'Оба']].map(([v, n]) => ch(n, S.layout === v, 'layout', v)).join(''))}
-   ${g('Остров на рабочем столе', [[true, 'Показывать'], [false, 'Скрыть']].map(([v, n]) => `<button class="chip spring press ${L.island === v ? 'sel' : ''}" data-act="isl" data-v="${v}">${n}</button>`).join(''))}
-   <p class="hint" style="margin-top:-8px">Чёрная капсула вверху экрана: заряд телефона, файлы, буфер, камера и микрофон. Нажмите на неё — откроются быстрые кнопки. В играх на весь экран прячется сама.</p>
+   ${g('Остров на рабочем столе', [['phenix', 'Остров Phenix'], ['windows', 'Уведомления Windows'], ['both', 'Оба'], ['off', 'Выкл']].map(([v, n]) => `<button class="chip spring press ${L.island === v ? 'sel' : ''}" data-act="isl" data-v="${v}">${n}</button>`).join(''))}
+   <p class="hint" style="margin-top:-8px">«Остров Phenix» — чёрная капсула вверху экрана: заряд телефона, файлы, буфер, камера и микрофон; нажмите на неё — откроются быстрые кнопки, в играх на весь экран прячется сама. «Уведомления Windows» — те же события системными уведомлениями у часов.</p>
    <button class="btn spring press" data-act="pair" style="text-align:left">Подключить другой телефон (QR)</button>
    <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub);text-align:left">Сбросить оформление</button>`;
 }
@@ -214,7 +214,7 @@ document.addEventListener('click', async (e) => {
   const a = t.dataset.act;
   if (a === 'pickbig') picker('big');
   else if (a === 'pair') call('pair');
-  else if (a === 'isl') { L.island = t.dataset.v === 'true'; call('island', L.island); panel(); toast(L.island ? 'Остров включён' : 'Остров скрыт'); }
+  else if (a === 'isl') { L.island = t.dataset.v; call('island_mode', L.island); panel(); toast({ phenix: 'Остров Phenix включён', windows: 'События — в уведомлениях Windows', both: 'Остров и уведомления Windows', off: 'Остров выключен' }[L.island]); }
   else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); }
   else if (a === 'folder') call('open_folder');
   else if (a === 'file') { const n = await call('send_file'); if (n) toast(`Отправляю на телефон: ${n}`); }
@@ -250,7 +250,7 @@ window.phenix = {
   }
 };
 applyTheme(); render();
-window.addEventListener('pywebviewready', async () => { call('ready'); const v = await call('island_on'); if (v != null) { L.island = v; panel(); } });
+window.addEventListener('pywebviewready', async () => { call('ready'); const v = await call('island_mode'); if (v) { L.island = v; panel(); } });
 </script>
 </body>
 </html>

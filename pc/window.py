@@ -24,8 +24,12 @@ class Api:
     def phone_tap(self, x, y): self._app.send_json({"t": "tap", "x": float(x), "y": float(y)})
     def phone_nav(self, key): self._app.send_json({"t": "nav", "k": key})
 
-    def island(self, on): self._app.ui.island_enable(bool(on))
-    def island_on(self): return self._app.ui.island_wanted()
+    def island(self, on): self._app.ui.island_set_mode("phenix" if on else "off")
+    def island_on(self): return self._app.ui.island_mode()
+    def island_mode(self, m=None):
+        """phenix — капсула Phenix, windows — уведомления Windows, both — оба, off — выключено."""
+        if m: self._app.ui.island_set_mode(str(m))
+        return self._app.ui.island_mode()
 
     def send_file(self):
         import webview
@@ -147,24 +151,40 @@ class Window:
     def __init__(self, app, storage):
         self.app, self.storage, self.win, self.ready = app, storage, None, False
         self.island = Island(app)
+        self._online = None
         self.cfg_path = Path(storage).parent / "ui.json"
 
     def _cfg(self):
         try: return json.loads(self.cfg_path.read_text("utf-8"))
         except Exception: return {}
 
-    def island_wanted(self): return self._cfg().get("island", True)
+    MODES = ("phenix", "windows", "both", "off")
 
-    def island_enable(self, on):
-        c = self._cfg(); c["island"] = on; self.cfg_path.write_text(json.dumps(c), "utf-8")
-        self.island.enabled = on
+    def island_mode(self):
+        c = self._cfg(); m = c.get("island_mode")
+        return m if m in self.MODES else ("phenix" if c.get("island", True) else "off")
+
+    def island_wanted(self): return self.island_mode() in ("phenix", "both")
+
+    def island_set_mode(self, m):
+        if m not in self.MODES: return
+        c = self._cfg(); c["island_mode"] = m; c["island"] = m != "off"; self.cfg_path.write_text(json.dumps(c), "utf-8")
+        self.island.enabled = m in ("phenix", "both")
+        if m in ("windows", "both"): self.app.notify("Phenix", "Так будут выглядеть события телефона")
+
+    def _win_notify(self): return self.island_mode() in ("windows", "both")
 
     def act(self, icon, title, sub="", ms=3000, prog=None, kind=""):
-        """Событие на острове рабочего стола."""
+        """Событие на острове рабочего стола (и/или в уведомлениях Windows)."""
         self.island.push("act", {"icon": icon, "title": title, "sub": sub, "ms": ms, "prog": prog, "kind": kind})
+        if prog is None and self._win_notify(): self.app.notify(title, sub)   # прогресс в уведомления не шлём — только итог
 
     def push(self, kind, data):
         if kind in ISLAND_KINDS: self.island.push(kind, data)
+        if kind == "online" and self._online != data.get("online"):
+            was, self._online = self._online, bool(data.get("online"))
+            if was is not None and self._win_notify():
+                self.app.notify("Телефон подключён" if self._online else "Телефон отключился", (data.get("model") or "") if self._online else "Связь вернётся сама")
         if kind == "toast": self.act("ok", data.get("text", ""), "", data.get("ms", 2800))
         if self.win and self.ready:
             try: self.win.evaluate_js(f"window.phenix&&phenix.emit({json.dumps(kind)},{json.dumps(data, ensure_ascii=False)})")

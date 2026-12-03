@@ -30,12 +30,24 @@ object Island {
     private var lp: WindowManager.LayoutParams? = null
     private var host: Context? = null
 
-    fun enabled(ctx: Context) = ctx.getSharedPreferences("phonesync", Context.MODE_PRIVATE).getBoolean("island", true) && Settings.canDrawOverlays(ctx) &&
-        ctx.getSharedPreferences("phonesync", Context.MODE_PRIVATE).contains("pairing")
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("phonesync", Context.MODE_PRIVATE)
+
+    /** Какой остров показывать: auto — системный HyperOS, если Xiaomi пускает, иначе свой; system; own; both; off. */
+    fun mode(ctx: Context): String = prefs(ctx).getString("island_mode", null) ?: if (prefs(ctx).getBoolean("island", true)) "auto" else "off"
+    fun setMode(ctx: Context, m: String) { prefs(ctx).edit().putString("island_mode", m).putBoolean("island", m != "off").apply(); hyper = null }
+    @Volatile private var hyper: Boolean? = null
+    private fun hyperOk(ctx: Context) = hyper ?: SysIsland.canShowFocus(ctx).also { hyper = it }
+    fun useOwn(ctx: Context) = when (mode(ctx)) { "own", "both" -> true; "auto" -> !hyperOk(ctx); else -> false }
+    fun useSys(ctx: Context) = when (mode(ctx)) { "system", "both" -> true; "auto" -> hyperOk(ctx); else -> false }
+    private fun paired(ctx: Context) = prefs(ctx).contains("pairing")
+
+    fun enabled(ctx: Context) = useOwn(ctx) && Settings.canDrawOverlays(ctx) && paired(ctx)
 
     /** Показать, убрать или пересоздать остров (после смены настроек или включения спец. возможностей). */
     fun refresh(ctx: Context) = main.post {
         val app = ctx.applicationContext
+        hyper = null
+        SysIsland.setEnabled(app, useSys(app) && paired(app))   // системный остров живёт и при открытом Phenix
         val want = enabled(app) && !Remote.visible
         val acc = PhenixAccess.service()
         val ctxToUse: Context = acc ?: app
@@ -69,11 +81,17 @@ object Island {
     }
 
     // ---------- события ----------
-    fun online(on: Boolean, name: String? = null) = main.post { view?.apply { online = on; if (name != null) this.name = name; if (on) show("ok", "Компьютер на связи", this.name, 2200) else show("off", "Компьютер отключился", "Связь вернётся сама", 2500) } }
-    fun status(m: JSONObject) = main.post { view?.apply { stats = m; if (mode == IslandView.Mode.COMPACT || mode == IslandView.Mode.EXPANDED) invalidate() } }
-    fun show(icon: String, title: String, sub: String = "", ms: Long = 2600) = main.post { view?.show(icon, title, sub, ms) }
-    fun progress(icon: String, title: String, sub: String, p: Float) = main.post { view?.progress(icon, title, sub, p) }
+    fun online(on: Boolean, name: String? = null) = main.post {
+        SysIsland.online(on, name)
+        if (SysIsland.enabled) SysIsland.event(if (on) "ok" else "off", if (on) "Компьютер на связи" else "Компьютер отключился", if (on) name.orEmpty() else "Связь вернётся сама", 2500)
+        view?.apply { online = on; if (name != null) this.name = name; if (on) show("ok", "Компьютер на связи", this.name, 2200) else show("off", "Компьютер отключился", "Связь вернётся сама", 2500) } }
+    fun status(m: JSONObject) = main.post { SysIsland.stats(m); view?.apply { stats = m; if (mode == IslandView.Mode.COMPACT || mode == IslandView.Mode.EXPANDED) invalidate() } }
+    fun show(icon: String, title: String, sub: String = "", ms: Long = 2600) = main.post {
+        if (SysIsland.enabled) SysIsland.event(icon, title, sub, ms); view?.show(icon, title, sub, ms) }
+    fun progress(icon: String, title: String, sub: String, p: Float) = main.post {
+        if (SysIsland.enabled) SysIsland.progress(icon, title, sub, p); view?.progress(icon, title, sub, p) }
     fun live(cam: Boolean? = null, mic: Boolean? = null, mirror: Boolean? = null) = main.post {
+        SysIsland.live(cam, mic, mirror)
         view?.apply { cam?.let { this.cam = it }; mic?.let { this.mic = it }; mirror?.let { this.mirror = it }; relayout() }
     }
     fun cmd(a: String, stage: String, err: String) {

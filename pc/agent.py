@@ -118,6 +118,13 @@ class App:
         self.loop = self.sess = self.win = None
         self.ui = Window(self, D / "webview")
         self.phone = {}
+        self.tray = None
+
+    def notify(self, title, text=""):
+        """Уведомление Windows (значок Phenix у часов)."""
+        try:
+            if self.tray: self.tray.notify((text or " ")[:250], (title or "Phenix")[:60])
+        except Exception as e: log(f"notify: {e}")
 
     def send_json(self, obj):
         if self.sess and self.loop:
@@ -550,7 +557,7 @@ def gui(hidden):
             try: icon.title = title()
             except Exception: pass
             time.sleep(3)
-    icon.run_detached()
+    icon.run_detached(); APP.tray = icon
     threading.Thread(target=refresh, daemon=True).start()
     APP.ui.start(hidden)      # окно — в главном потоке; закрытие прячет его в трей
 

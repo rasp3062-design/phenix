@@ -2,7 +2,7 @@
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
 const N = window.Native || { cmd: () => '', pickFile() {}, sendClip() {}, pair() {}, openFile() {}, vibrate() {}, orient() {}, keepOn() {}, ready() {},
-  screen() {}, screenSeq: () => 0, input() {}, media() {}, mediaState() {}, accessOpen() {}, appInfo() {}, padUpload() {}, padPlay() {}, padStop() {}, padMonitor() {}, padHas() {}, online: () => false, island() {}, islandState() {} };
+  screen() {}, screenSeq: () => 0, input() {}, media() {}, mediaState() {}, accessOpen() {}, appInfo() {}, padUpload() {}, padPlay() {}, padStop() {}, padMonitor() {}, padHas() {}, online: () => false, island() {}, islandMode() {}, islandState() {} };
 const vib = (ms) => { try { N.vibrate(ms); } catch (e) {} };
 
 // ---------- настройки (сохраняются) ----------
@@ -12,7 +12,7 @@ const save = () => localStorage.setItem('phenix.ui', JSON.stringify(S));
 
 // ---------- живое состояние ----------
 const L = { view: 'home', paired: false, online: false, host: 'Компьютер', m: {}, shown: {}, files: JSON.parse(localStorage.getItem('phenix.files') || '[]'),
-  op: null, phone: { charging: false, level: 0 }, media: { cam: false, mic: false, mirror: false, access: false }, isl: { on: true, allowed: false, above: false } };
+  op: null, phone: { charging: false, level: 0 }, media: { cam: false, mic: false, mirror: false, access: false }, isl: { on: true, mode: 'auto', allowed: false, above: false, own: false, sys: false, hyper: '' } };
 
 const THEMES = {
   graphite: { name: 'Графит', bg: '#121214', card: '#1E1E21', chip: '#2A2A2E', text: '#F5F5F7', sub: '#A3A3AA', track: '#2F2F34', dock: 'rgba(40,40,44,.82)', line: 'rgba(255,255,255,.08)' },
@@ -200,12 +200,17 @@ function vRemote() {
 }
 
 function vDesign() {
-  const on = L.isl.on && L.isl.allowed;
+  const I_ = L.isl, M = I_.mode || (I_.on === false ? 'off' : 'auto'), on = M !== 'off';
+  const ownNote = I_.own ? (I_.allowed ? (I_.above ? 'остров Phenix поверх всех приложений и строки состояния' : 'остров Phenix поверх всех приложений (над строкой состояния — с «Управлением Phenix» в «Пульте»)') : 'остров Phenix ждёт разрешения «Поверх других приложений»') : '';
+  const now = !on ? 'Остров выключен' : 'Сейчас: ' + [I_.sys ? 'системный остров HyperOS' : '', ownNote].filter(Boolean).join(' + ');
+  const MODES = [['auto', 'Авто'], ['system', 'HyperOS'], ['own', 'Phenix'], ['both', 'Оба'], ['off', 'Выкл']];
   return `<h1>Дизайн</h1>
-  <button class="card spring press" data-act="isl" aria-pressed="${on}" style="display:flex;flex-direction:column;gap:14px;text-align:left">
+  <div class="card" style="display:flex;flex-direction:column;gap:14px">
    <span style="display:flex;justify-content:center;padding:8px 0 4px"><span class="isl-demo ${on ? 'on' : ''}"><i></i><s></s><b>38%</b></span></span>
-   <span style="display:flex;align-items:center;gap:12px"><span style="flex:1"><b style="display:block;font-size:16px">Динамический остров</b><span class="hint" style="margin:0">${on ? (L.isl.above ? 'Включён поверх всех приложений и строки состояния' : 'Включён поверх всех приложений. Чтобы он был и над строкой состояния, включите «Управление Phenix» в разделе «Пульт»') : 'Капсула вокруг камеры: связь с ПК, файлы, команды, камера и микрофон. Нажмите — откроются показатели ПК и кнопки'}</span></span>
-   <span style="flex:none;width:46px;height:28px;border-radius:14px;background:${on ? 'var(--acc)' : 'var(--track)'};position:relative"><i style="position:absolute;top:3px;left:${on ? 21 : 3}px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .35s cubic-bezier(.34,1.56,.64,1)"></i></span></span></button>
+   <span><b style="display:block;font-size:16px">Динамический остров</b><span class="hint" style="margin:0">${now}</span></span>
+   <div class="chips">${MODES.map(([v, n]) => `<button class="chip spring press ${M === v ? 'sel' : ''}" data-act="islm" data-v="${v}">${n}</button>`).join('')}</div>
+   <span class="hint" style="margin:0">«HyperOS» — системный Суперостров Xiaomi HyperOS 3, «Phenix» — своя капсула вокруг камеры на любом телефоне, «Авто» — системный, если Xiaomi его разрешает, иначе свой.${I_.hyper ? '<br>' + I_.hyper : ''}</span>
+  </div>
   ${designGroups(true)}
   <button class="navcard spring press" data-act="standby"><span class="fic">${svg(I.standby)}</span><span><b style="display:block">Режим StandBy</b><span class="hint" style="margin:0">Шаблоны, фото, защита от выгорания</span></span></button>
   <button class="navcard spring press" data-act="pair"><span class="fic">${svg(I.qr)}</span><span><b style="display:block">Подключить другой компьютер</b><span class="hint" style="margin:0">Сканировать новый QR-код</span></span></button>
@@ -275,7 +280,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'standby') Standby.open(ctx);
   else if (a === 'pad') Soundpad.open(ctx);
   else if (a === 'pcscreen') PcScreen.open(ctx);
-  else if (a === 'isl') { const on = !(L.isl.on && L.isl.allowed); L.isl.on = on; N.island && N.island(on); vib(10); render(); if (on && !L.isl.allowed) island('Разрешите Phenix «Поверх других приложений»', 4000); }
+  else if (a === 'islm') { const m = t.dataset.v; L.isl.mode = m; L.isl.on = m !== 'off'; if (N.islandMode) N.islandMode(m); else N.island(m !== 'off'); vib(10); render(); }
   else if (a === 'access') { if (L.media.access) island('Управление уже включено'); else N.accessOpen(); }
   else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); island('Оформление сброшено'); }
 });
