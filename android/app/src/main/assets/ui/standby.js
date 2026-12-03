@@ -1,7 +1,7 @@
 /* StandBy: часы и виджеты на зарядке в горизонтальном положении. 15 шаблонов, полная настройка, защита от выгорания. */
 'use strict';
 const Standby = (() => {
-  const FONTS = { inter: ['system-ui', 600, '-4px', 'Обычный'], grotesk: ['"Roboto Condensed","sans-serif-condensed",sans-serif', 700, '-3px', 'Узкий'], mono: ['monospace', 700, '-5px', 'Моно'], serif: ['serif', 600, '-3px', 'С засечками'] };
+  const FONTS = { inter: ['system-ui', 600, '-4px', 'Обычный'], grotesk: ["'Roboto Condensed',sans-serif-condensed,sans-serif", 700, '-3px', 'Узкий'], mono: ['monospace', 700, '-5px', 'Моно'], serif: ['serif', 600, '-3px', 'С засечками'] };
   const W = { photo: 'Фото', digital: 'Цифровые часы', outline: 'Контурные часы', stacked: 'Часы столбиком', analog: 'Со стрелками', calendar: 'Календарь', date: 'Дата', rings: 'Кольца ПК', big: 'Число ПК', bars: 'Полосы ПК', world: 'Мировое время', timer: 'Таймер', charge: 'Зарядка' };
   const BGS = { black: 'Чёрный', graphite: 'Графит', tint: 'Цветной', light: 'Светлый', custom: 'Свой цвет', photo: 'Фото' };
   const FGS = { white: ['Белый', '#F5F5F7'], warm: ['Тёплый', '#FFE2B8'], cool: ['Холодный', '#CFE4FF'], accent: ['Как акцент', null], custom: ['Свой', null] };
@@ -180,7 +180,7 @@ const Standby = (() => {
         return apply({ [k]: v });
       }
       const a = t.dataset.sb;
-      if (a === 'close') close();
+      if (a === 'close') Standby.close();
       else if (a === 'edit') { edit = true; editor(); }
       else if (a === 'done') { edit = false; editor(); }
       else if (a === 'timer') { if (timer === 0) { timer = 1500; run = true; } else run = !run; stage(); }
