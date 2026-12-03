@@ -161,8 +161,7 @@ class SyncService : Service() {
             when (m.optString("t")) {
                 "hello" -> sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер")))
                 "status" -> sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true)
-                    .putExtra("host", m.optString("host", "Компьютер")).putExtra("cpu", "${m.optInt("cpu")}%")
-                    .putExtra("ram", "${m.optInt("ram")}%").putExtra("bat", if (m.isNull("bat")) "сеть" else "${m.optInt("bat")}%"))
+                    .putExtra("host", m.optString("host", "Компьютер")).putExtra("json", m.toString()))
                 "ack" -> {
                     val id = m.optString("id"); val stage = m.optString("stage")
                     pending.remove(id)   // любой ответ = команда дошла

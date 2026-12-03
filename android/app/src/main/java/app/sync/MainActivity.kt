@@ -1,306 +1,197 @@
 package app.sync
 
-import android.animation.ValueAnimator
+import android.Manifest
 import android.app.Activity
 import android.content.*
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.*
-import android.provider.OpenableColumns
-import android.view.*
-import android.view.animation.OvershootInterpolator
-import android.widget.*
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.*
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import com.google.android.material.card.MaterialCardView
-import com.google.android.material.snackbar.Snackbar
+import androidx.core.view.WindowCompat
+import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 
+/**
+ * Главный экран: интерфейс из assets/ui (те же экраны и анимации, что в макетах),
+ * а связь с компьютером, файлы, QR и буфер обмена — здесь, в приложении.
+ */
 class MainActivity : AppCompatActivity() {
-    private lateinit var island: MaterialCardView
-    private lateinit var islandDot: View
-    private lateinit var islandText: TextView
-    private lateinit var pcName: TextView; private lateinit var pcStatus: TextView
-    private lateinit var statCpu: TextView; private lateinit var statRam: TextView
-    private lateinit var statBat: TextView
-    private lateinit var filesList: LinearLayout; private lateinit var filesEmpty: TextView
-    private lateinit var clipText: EditText
-    private val files = mutableListOf<ReceivedFile>()
-    private val PICK_FILE = 42; private val PICK_QR = 43
-    private var receiver: BroadcastReceiver? = null
-    private val PREFS = "phonesync"
-    private val islandW0 = 420; private val islandW1 = 1100   // dp * 3 ≈ px
-
-    data class ReceivedFile(val name: String, val path: String, val size: Long)
-
-    // ---------- Подстройка под экран: макет рассчитан на ширину 392 dp ----------
-    override fun attachBaseContext(base: Context) = super.attachBaseContext(Screen.fit(base))
-
-    // ---------- Оформление ----------
-    data class Palette(val name: String, val bg: Int, val card: Int, val metric: Int, val text: Int, val sub: Int, val line: Int, val light: Boolean)
-    private val palettes = listOf(
-        Palette("Графит", 0xFF121214.toInt(), 0xFF1E1E21.toInt(), 0xFF2A2A2E.toInt(), 0xFFF5F5F7.toInt(), 0xFFA3A3AA.toInt(), 0xFF2F2F34.toInt(), false),
-        Palette("Чёрная", 0xFF000000.toInt(), 0xFF141416.toInt(), 0xFF222225.toInt(), 0xFFF5F5F7.toInt(), 0xFFA3A3AA.toInt(), 0xFF26262A.toInt(), false),
-        Palette("Светлая", 0xFFEEEEF2.toInt(), 0xFFFFFFFF.toInt(), 0xFFEDEDF1.toInt(), 0xFF121214.toInt(), 0xFF5C5C64.toInt(), 0xFFE2E2E8.toInt(), true))
-    private val accents = listOf(0xFF2BD96B.toInt(), 0xFF0A84FF.toInt(), 0xFFFF9F0A.toInt(), 0xFFBF5AF2.toInt(), 0xFFFF375F.toInt())
-    private val radii = listOf("Мягкие" to 28, "Средние" to 18, "Строгие" to 10)
-    private val prefsUi get() = getSharedPreferences("ui", MODE_PRIVATE)
-    private val pal get() = palettes[prefsUi.getInt("theme", 0).coerceIn(0, palettes.lastIndex)]
-    private val accent get() = accents[prefsUi.getInt("accent", 0).coerceIn(0, accents.lastIndex)]
-    private val radiusDp get() = radii[prefsUi.getInt("radius", 0).coerceIn(0, radii.lastIndex)].second
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun round(color: Int, r: Int) = android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
-
-    private fun applyTheme() {
-        val p = pal; val a = accent; val r = radiusDp
-        findViewById<View>(R.id.root).setBackgroundColor(p.bg)
-        window.statusBarColor = p.bg; window.navigationBarColor = p.bg
-        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = p.light; isAppearanceLightNavigationBars = p.light
-        }
-        fun walk(v: View) {
-            when {
-                v.id == R.id.island -> return
-                v is com.google.android.material.button.MaterialButton -> {
-                    val primary = v.tag == "primary"; val danger = v.tag == "danger"
-                    v.backgroundTintList = android.content.res.ColorStateList.valueOf(if (primary) a else p.card)
-                    v.setTextColor(if (primary) 0xFF0B0B0C.toInt() else if (danger) 0xFFFF6B6B.toInt() else p.text)
-                    v.strokeColor = android.content.res.ColorStateList.valueOf(if (primary) a else if (danger) 0x66FF5A5F else p.line)
-                    v.cornerRadius = dp((r - 6).coerceAtLeast(8))
-                    return
-                }
-                v is com.google.android.material.card.MaterialCardView -> {
-                    v.setCardBackgroundColor(p.card); v.radius = dp(r).toFloat(); v.strokeColor = p.line
-                }
-                v is EditText -> { v.setTextColor(p.text); v.setHintTextColor(p.sub); v.background = round(p.metric, (r - 10).coerceAtLeast(6)) }
-                v is TextView -> v.setTextColor(if (v.tag == "title") p.text else p.sub)
-                v.tag == "metric" -> v.background = round(p.metric, (r - 10).coerceAtLeast(6))
-            }
-            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
-        }
-        walk(findViewById(R.id.root))
-        buildDesign()
-    }
-
-    /** Кнопки оформления: тема, цвет акцента, скругление. */
-    private fun buildDesign() {
-        val box = findViewById<LinearLayout>(R.id.designBox); box.removeAllViews()
-        val p = pal
-        fun row(title: String, items: List<View>) {
-            box.addView(TextView(this).apply { text = title; textSize = 13f; setTextColor(p.sub); setPadding(dp(2), dp(6), 0, dp(6)) })
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            items.forEach { r.addView(it, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) }) }
-            box.addView(r)
-        }
-        fun chip(label: String, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
-            text = label; textSize = 14f; gravity = android.view.Gravity.CENTER
-            setTextColor(if (selected) p.text else p.sub)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(if (selected) (accent and 0x00FFFFFF) or 0x33000000 else p.metric)
-                cornerRadius = dp(14).toFloat(); if (selected) setStroke(dp(2), accent)
-            }
-            setOnClickListener { onClick(); applyTheme() }
-        }
-        val ui = prefsUi
-        row("Тема", palettes.mapIndexed { i, t -> chip(t.name, ui.getInt("theme", 0) == i) { ui.edit().putInt("theme", i).apply() } })
-        row("Цвет акцента", accents.mapIndexed { i, c -> View(this).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(c); cornerRadius = dp(14).toFloat(); if (ui.getInt("accent", 0) == i) setStroke(dp(3), p.text)
-            }
-            contentDescription = "Цвет акцента ${i + 1}"
-            setOnClickListener { ui.edit().putInt("accent", i).apply(); applyTheme() }
-        } })
-        row("Скругление", radii.mapIndexed { i, (n, _) -> chip(n, ui.getInt("radius", 0) == i) { ui.edit().putInt("radius", i).apply() } })
-    }
-
-    // ---------- До подключения — только подключение и оформление ----------
+    private lateinit var root: FrameLayout
+    private lateinit var web: WebView
     private var pairAnim: PairAnimationView? = null
-    private var shownOnline: Boolean? = null
-    private fun showArea(online: Boolean) {
-        if (shownOnline == online) return
-        shownOnline = online
-        val show = findViewById<View>(if (online) R.id.connectedArea else R.id.setupArea)
-        val hide = findViewById<View>(if (online) R.id.setupArea else R.id.connectedArea)
-        hide.visibility = View.GONE
-        show.alpha = 0f; show.translationY = dp(16).toFloat(); show.visibility = View.VISIBLE
-        show.animate().alpha(1f).translationY(0f).setDuration(350).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-        val paired = getSharedPreferences(PREFS, MODE_PRIVATE).contains("pairing")
-        if (!online) {
-            findViewById<TextView>(R.id.setupTitle).text = if (paired) "Ищу компьютер…" else "Подключите компьютер"
-            findViewById<TextView>(R.id.setupSub).text = if (paired)
-                "Проверьте, что Phenix запущен на компьютере (значок у часов). Управление появится, как только связь восстановится."
-            else "Установите Phenix на компьютер и отсканируйте QR-код. Управление появится после подключения."
-            findViewById<com.google.android.material.button.MaterialButton>(R.id.btnPair).text = if (paired) "Подключить заново (QR)" else "Сканировать QR-код"
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermission: PermissionRequest? = null
+    private val receivers = mutableListOf<BroadcastReceiver>()
+    private val prefs get() = getSharedPreferences(PREFS, MODE_PRIVATE)
+
+    companion object { const val PREFS = "phonesync" }
+
+    // ---------- запуски других экранов ----------
+    private val scanQr = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val pairing = r.data?.getStringExtra("pairing") ?: return@registerForActivityResult
+        if (r.resultCode != Activity.RESULT_OK) return@registerForActivityResult
+        prefs.edit().putString("pairing", pairing).apply()
+        SyncService.start(this); SyncService.reconnect()
+        emit("paired", JSONObject())
+        // Зелёная рамка с краёв к центру → кольцо → галочка «Подключение успешно»
+        pairAnim?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        pairAnim = PairAnimationView(this).also { v ->
+            root.addView(v, ViewGroup.LayoutParams(-1, -1))
+            v.onDone = { if (pairAnim === v) pairAnim = null }
+            v.startScan()
+            v.postDelayed({ if (v.waiting) v.fail() }, 20_000)
         }
+    }
+    private val pickToSend = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris.forEach { u ->
+            SyncService.sendFile(this, u)
+            emit("sent", JSONObject().put("name", u.lastPathSegment ?: "файл"))
+        }
+    }
+    private val pickForPage = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data)); fileCallback = null
+    }
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        pendingWebPermission?.let { if (ok) it.grant(it.resources) else it.deny() }; pendingWebPermission = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-        applyTheme()
-        showArea(SyncService.isOnline())
+        window.statusBarColor = 0xFF121214.toInt(); window.navigationBarColor = 0xFF121214.toInt()
+        root = FrameLayout(this).apply { setBackgroundColor(0xFF121214.toInt()) }
+        web = WebView(this)
+        root.addView(web, FrameLayout.LayoutParams(-1, -1))
+        setContentView(root)
+        setupWeb()
 
-        island = findViewById(R.id.island); islandDot = findViewById(R.id.islandDot)
-        islandText = findViewById(R.id.islandText); pcName = findViewById(R.id.pcName)
-        pcStatus = findViewById(R.id.pcStatus); statCpu = findViewById(R.id.statCpu)
-        statRam = findViewById(R.id.statRam); statBat = findViewById(R.id.statBat)
-        filesList = findViewById(R.id.filesList); filesEmpty = findViewById(R.id.filesEmpty)
-        clipText = findViewById(R.id.clipText)
-
-        island.setOnClickListener { showIsland("Статус ПК", 2000) }
-
-        // кнопки: Lock и Sleep — мгновенно
-        fun quick(id: Int, cmd: String) = findViewById<View>(id).setOnClickListener { sendCmd(cmd) }
-        quick(R.id.btnLock, "lock"); quick(R.id.btnSleep, "sleep")
-        quick(R.id.btnCancel, "cancel")
-
-        // Перезагрузка и выключение — удержание 1 с
-        fun holdBtn(id: Int, cmd: String, label: String) {
-            val btn = findViewById<View>(id); var anim: ValueAnimator? = null
-            btn.setOnLongClickListener { sendCmd(cmd); showIsland(label, 4000); true }
-            btn.setOnClickListener { showIsland("Удержите для подтверждения", 2000) }
-        }
-        holdBtn(R.id.btnRestart, "restart", "Перезагрузка через 15 с…")
-        holdBtn(R.id.btnShutdown, "shutdown", "Выключение через 15 с…")
-
-        findViewById<View>(R.id.btnSendFile).setOnClickListener {
-            startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, PICK_FILE)
-        }
-        findViewById<View>(R.id.btnClipSend).setOnClickListener {
-            val t = clipText.text.toString()
-            if (t.isNotEmpty()) { sendMsg(JSONObject().put("t", "clip").put("text", t)); showIsland("Текст отправлен на ПК", 2000) }
-        }
-        for (id in listOf(R.id.btnPair, R.id.btnRepair)) findViewById<View>(id).setOnClickListener {
-            startActivityForResult(Intent(this, QrScanActivity::class.java), PICK_QR)
-        }
-
-        // Если уже есть сохранённые настройки — стартуем сразу
-        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { web.evaluateJavascript("window.phenix&&phenix.emit('back',{})", null) }
+        })
+        listen()
         if (prefs.contains("pairing")) runCatching { SyncService.start(this) }
-
-        setupReceiver()
-        // HyperOS иногда не умеет открыть этот экран — тогда просто пропускаем, а не падаем
+        // HyperOS иногда не умеет открыть этот экран — тогда просто пропускаем
         runCatching {
             val pm = getSystemService(PowerManager::class.java)
-            if (!pm.isIgnoringBatteryOptimizations(packageName))
+            if (prefs.contains("pairing") && !pm.isIgnoringBatteryOptimizations(packageName))
                 startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }
     }
 
-    private fun setupReceiver() {
-        receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context, intent: Intent) = runOnUiThread {
-                when (intent.action) {
-                    SyncService.ACTION_STATUS -> {
-                        val online = intent.getBooleanExtra("online", false)
-                        if (online && intent.getBooleanExtra("hello", false)) pairAnim?.success(intent.getStringExtra("host") ?: "")
-                        setOnline(online, intent.getStringExtra("host") ?: "Компьютер")
-                        statCpu.text = intent.getStringExtra("cpu") ?: "—"
-                        statRam.text = intent.getStringExtra("ram") ?: "—"
-                        statBat.text = intent.getStringExtra("bat") ?: "—"
-                    }
-                    SyncService.ACTION_CLIP -> {
-                        val txt = intent.getStringExtra("text") ?: return@runOnUiThread
-                        clipText.setText(txt); showIsland("Буфер с ПК синхронизирован", 2500)
-                    }
-                    SyncService.ACTION_CMD -> {
-                        val a = intent.getStringExtra("a") ?: ""
-                        val what = mapOf("shutdown" to "Выключение", "restart" to "Перезагрузка", "lock" to "Блокировка", "sleep" to "Сон", "cancel" to "Отмена")[a] ?: "Команда"
-                        when (intent.getStringExtra("stage")) {
-                            "accepted" -> showIsland("$what: компьютер получил команду", 2500)
-                            "scheduled" -> showIsland("$what через 15 с. Можно отменить", 6000)
-                            "going_down" -> showIsland(if (a == "restart") "Перезагружается, связь вернётся сама" else "Компьютер выключается", 6000)
-                            "done" -> showIsland(when (a) { "restart" -> "Перезагрузка завершена, снова на связи"; "shutdown" -> "Компьютер выключен"; else -> "$what: выполнено" }, 4000)
-                            "failed" -> showIsland("$what не выполнено: " + (intent.getStringExtra("err") ?: ""), 5000)
-                        }
-                    }
-                    SyncService.ACTION_FILE -> {
-                        val name = intent.getStringExtra("name") ?: return@runOnUiThread
-                        val path = intent.getStringExtra("path") ?: return@runOnUiThread
-                        val size = intent.getLongExtra("size", 0)
-                        files.add(0, ReceivedFile(name, path, size)); refreshFiles()
-                        showIsland("Файл с ПК: $name", 3500)
-                    }
-                }
+    private fun setupWeb() {
+        // Страницы отдаются как https://appassets.androidplatform.net/… — так работают хранилище, звук и микрофон
+        val assets = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
+        web.setBackgroundColor(0xFF121214.toInt())
+        web.settings.apply {
+            javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false; allowFileAccess = false; allowContentAccess = false
+            textZoom = 100
+        }
+        web.addJavascriptInterface(Bridge(), "Native")
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest) = assets.shouldInterceptRequest(r.url)
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = r.url.host != "appassets.androidplatform.net"
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
+                fileCallback?.onReceiveValue(null); fileCallback = cb
+                return runCatching { pickForPage.launch(p.createIntent()); true }.getOrElse { fileCallback = null; false }
+            }
+            override fun onPermissionRequest(req: PermissionRequest) = runOnUiThread {
+                if (req.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) req.grant(req.resources)
+                    else { pendingWebPermission = req; askMic.launch(Manifest.permission.RECORD_AUDIO) }
+                } else req.deny()
             }
         }
-        val filter = IntentFilter().apply { addAction(SyncService.ACTION_STATUS); addAction(SyncService.ACTION_CLIP); addAction(SyncService.ACTION_FILE); addAction(SyncService.ACTION_CMD) }
-        registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
+        web.loadUrl("https://appassets.androidplatform.net/assets/ui/index.html")
     }
 
-    private fun setOnline(online: Boolean, host: String) {
-        islandDot.setBackgroundResource(if (online) R.drawable.dot_online else R.drawable.dot_offline)
-        islandText.text = if (online) "$host в сети" else "ПК не в сети"
-        islandText.setTextColor(if (online) accent else 0xFFA3A3AA.toInt())
-        pcName.text = host; pcStatus.text = if (online) "В сети" else "Не в сети"
-        showArea(online)
+    /** Отправить событие в интерфейс. */
+    private fun emit(type: String, data: JSONObject) = runOnUiThread {
+        web.evaluateJavascript("window.phenix&&phenix.emit('$type',$data)", null)
     }
 
-    private fun showIsland(msg: String, ms: Long) {
-        islandText.text = msg
-        val lp = island.layoutParams; val start = lp.width; val end = resources.displayMetrics.density.toInt() * 320
-        ValueAnimator.ofInt(start, end).apply {
-            duration = 420; interpolator = OvershootInterpolator(1.2f)
-            addUpdateListener { lp.width = it.animatedValue as Int; island.layoutParams = lp }
-            start()
+    // ---------- события от сервиса связи ----------
+    private fun listen() {
+        fun on(action: String, block: (Intent) -> Unit) {
+            val r = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) = block(i) }
+            ContextCompat.registerReceiver(this, r, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED); receivers += r
         }
-        island.postDelayed({
-            ValueAnimator.ofInt(island.layoutParams.width, resources.displayMetrics.density.toInt() * 140).apply {
-                duration = 320; interpolator = OvershootInterpolator(0.9f)
-                addUpdateListener { lp.width = it.animatedValue as Int; island.layoutParams = lp }
-                start()
-            }
-        }, ms)
-    }
-
-    private fun sendCmd(cmd: String) {
-        SyncService.command(cmd)   // id, повторы и подтверждение — внутри сервиса; шаги приходят в ACTION_CMD
-        showIsland(mapOf("lock" to "Блокирую…", "sleep" to "Усыпляю…", "cancel" to "Отмена отправлена").getOrDefault(cmd, "Команда отправлена"), 2500)
-    }
-
-    private fun sendMsg(j: JSONObject) = SyncService.send(j.toString().toByteArray())
-
-    private fun refreshFiles() {
-        filesList.removeAllViews(); filesEmpty.visibility = if (files.isEmpty()) View.VISIBLE else View.GONE
-        files.take(20).forEach { f ->
-            val row = layoutInflater.inflate(android.R.layout.simple_list_item_2, filesList, false)
-            (row.findViewById<TextView>(android.R.id.text1)).text = f.name
-            (row.findViewById<TextView>(android.R.id.text2)).text = "${f.size / 1024} КБ"
-            row.setOnClickListener {
-                val uri = FileProvider.getUriForFile(this, "$packageName.provider", File(f.path))
-                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            }
-            filesList.addView(row)
+        on(SyncService.ACTION_STATUS) { i ->
+            val online = i.getBooleanExtra("online", false)
+            if (online && i.getBooleanExtra("hello", false)) pairAnim?.success(i.getStringExtra("host") ?: "")
+            emit("status", JSONObject().put("online", online).put("host", i.getStringExtra("host")).put("json", i.getStringExtra("json")))
         }
-    }
-
-    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
-        super.onActivityResult(req, res, data)
-        if (res != Activity.RESULT_OK || data == null) return
-        when (req) {
-            PICK_FILE -> {
-                val uris = mutableListOf<Uri>()
-                data.clipData?.let { for (i in 0 until it.itemCount) uris += it.getItemAt(i).uri }
-                data.data?.let { uris += it }
-                uris.forEach { uri -> SyncService.sendFile(this, uri) }
-                showIsland("Отправляю ${uris.size} файл(ов)…", 3000)
-            }
-            PICK_QR -> {
-                val pairing = data.getStringExtra("pairing") ?: return
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("pairing", pairing).apply()
-                SyncService.start(this); SyncService.reconnect()
-                // Зелёная рамка с краёв к центру → кольцо, пока подключаемся → галочка «Подключение успешно»
-                pairAnim?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                pairAnim = PairAnimationView(this).also { v ->
-                    findViewById<ViewGroup>(R.id.root).addView(v, ViewGroup.LayoutParams(-1, -1))
-                    v.onDone = { if (pairAnim === v) pairAnim = null }
-                    v.startScan()
-                    v.postDelayed({ if (v.waiting) v.fail() }, 20_000)
-                }
+        on(SyncService.ACTION_CLIP) { i -> emit("clip", JSONObject().put("text", i.getStringExtra("text"))) }
+        on(SyncService.ACTION_FILE) { i -> emit("file", JSONObject().put("name", i.getStringExtra("name")).put("path", i.getStringExtra("path")).put("size", i.getLongExtra("size", 0))) }
+        on(SyncService.ACTION_CMD) { i -> emit("cmd", JSONObject().put("id", i.getStringExtra("id")).put("a", i.getStringExtra("a")).put("stage", i.getStringExtra("stage")).put("err", i.getStringExtra("err"))) }
+        // заряд телефона — для StandBy
+        val bat = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                val st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 / i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                emit("phone", JSONObject().put("charging", st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL).put("level", level))
             }
         }
+        registerReceiver(bat, IntentFilter(Intent.ACTION_BATTERY_CHANGED)); receivers += bat
     }
 
-    override fun onDestroy() { super.onDestroy(); receiver?.let { unregisterReceiver(it) } }
+    override fun onDestroy() { receivers.forEach { runCatching { unregisterReceiver(it) } }; web.destroy(); super.onDestroy() }
+
+    // ---------- что умеет интерфейс ----------
+    inner class Bridge {
+        @JavascriptInterface fun ready() {
+            emit("init", JSONObject().put("paired", prefs.contains("pairing")).put("online", SyncService.isOnline()))
+            runOnUiThread { registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let { i ->
+                val st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                emit("phone", JSONObject().put("charging", st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL)
+                    .put("level", i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 / i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)))
+            } }
+        }
+        @JavascriptInterface fun cmd(a: String): String = SyncService.command(a)
+        @JavascriptInterface fun pickFile() = runOnUiThread { pickToSend.launch("*/*") }
+        @JavascriptInterface fun pair() = runOnUiThread { scanQr.launch(Intent(this@MainActivity, QrScanActivity::class.java)) }
+        @JavascriptInterface fun sendClip(text: String) = runOnUiThread {
+            val t = text.ifEmpty {
+                getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString() ?: ""
+            }
+            if (t.isNotEmpty()) SyncService.send(JSONObject().put("t", "clip").put("text", t).toString().toByteArray())
+        }
+        @JavascriptInterface fun openFile(path: String) = runOnUiThread {
+            runCatching {
+                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.provider", File(path))
+                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, contentResolver.getType(uri) ?: "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            }
+        }
+        @JavascriptInterface fun vibrate(ms: Int) {
+            runCatching { getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createOneShot(ms.toLong().coerceIn(1, 500), VibrationEffect.DEFAULT_AMPLITUDE)) }
+        }
+        @JavascriptInterface fun orient(mode: String) = runOnUiThread {
+            requestedOrientation = when (mode) {
+                "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+        @JavascriptInterface fun keepOn(on: Boolean) = runOnUiThread {
+            if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        @JavascriptInterface fun theme(bg: String, light: Boolean) = runOnUiThread {
+            val c = runCatching { Color.parseColor(bg) }.getOrDefault(0xFF121214.toInt())
+            window.statusBarColor = c; window.navigationBarColor = c; root.setBackgroundColor(c); web.setBackgroundColor(c)
+            WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = light; isAppearanceLightNavigationBars = light }
+        }
+        @JavascriptInterface fun exit() = runOnUiThread { moveTaskToBack(true) }
+    }
 }

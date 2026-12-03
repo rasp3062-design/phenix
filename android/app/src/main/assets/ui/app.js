@@ -1,0 +1,322 @@
+/* Phenix — интерфейс телефона. Связь с ПК делает приложение (Native), здесь только экраны. */
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const N = window.Native || { cmd: () => '', pickFile() {}, sendClip() {}, pair() {}, openFile() {}, vibrate() {}, orient() {}, keepOn() {}, ready() {} };
+const vib = (ms) => { try { N.vibrate(ms); } catch (e) {} };
+
+// ---------- настройки (сохраняются) ----------
+const DEF = { theme: 'graphite', accent: '#2BD96B', radius: 28, dockPos: 'center', labels: false, layout: 'both', slots: ['cpu', 'ram', 'disk', 'net'], big: 'cpu' };
+const S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('phenix.ui') || '{}'));
+const save = () => localStorage.setItem('phenix.ui', JSON.stringify(S));
+
+// ---------- живое состояние ----------
+const L = { view: 'home', paired: false, online: false, host: 'Компьютер', m: {}, shown: {}, files: JSON.parse(localStorage.getItem('phenix.files') || '[]'),
+  op: null, phone: { charging: false, level: 0 } };
+
+const THEMES = {
+  graphite: { name: 'Графит', bg: '#121214', card: '#1E1E21', chip: '#2A2A2E', text: '#F5F5F7', sub: '#A3A3AA', track: '#2F2F34', dock: 'rgba(40,40,44,.82)', line: 'rgba(255,255,255,.08)' },
+  amoled: { name: 'Чёрная', bg: '#000000', card: '#141416', chip: '#232326', text: '#F5F5F7', sub: '#A3A3AA', track: '#29292D', dock: 'rgba(30,30,33,.84)', line: 'rgba(255,255,255,.1)' },
+  light: { name: 'Светлая', bg: '#EEEEF2', card: '#FFFFFF', chip: '#EDEDF1', text: '#121214', sub: '#5C5C64', track: '#E2E2E8', dock: 'rgba(255,255,255,.88)', line: 'rgba(0,0,0,.08)' }
+};
+const ACCENTS = ['#2BD96B', '#0A84FF', '#FF9F0A', '#BF5AF2', '#FF375F'];
+const hexA = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+
+function applyTheme() {
+  const t = THEMES[S.theme], r = document.documentElement.style;
+  for (const k of ['bg', 'card', 'chip', 'text', 'sub', 'track', 'dock', 'line']) r.setProperty('--' + k, t[k]);
+  r.setProperty('--acc', S.accent); r.setProperty('--accSoft', hexA(S.accent, .18)); r.setProperty('--r', S.radius + 'px');
+  try { N.theme && N.theme(t.bg, S.theme === 'light'); } catch (e) {}
+}
+
+// ---------- значки ----------
+const I = {
+  cpu: 'M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z',
+  ram: 'M3 7h18v9H3zM7 16v3M11 16v3M15 16v3M7 10v3M11 10v3M15 10v3',
+  gpu: 'M2 6h20v11H2zM6 17v3M15 11.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  disk: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3v12c0 1.7-3.6 3-8 3s-8-1.3-8-3zM4 6c0 1.7 3.6 3 8 3s8-1.3 8-3M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  temp: 'M14 14.8V4a2 2 0 1 0-4 0v10.8a4 4 0 1 0 4 0zM12 9v7',
+  net: 'M7 20V4M7 4 3.5 7.5M7 4l3.5 3.5M17 4v16M17 20l-3.5-3.5M17 20l3.5-3.5',
+  bat: 'M3 7h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM21 10.5v3M7 12h6M10 9v6',
+  none: 'M12 8v8M8 12h8',
+  home: 'M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+  files: 'M3 6a1 1 0 0 1 1-1h5l2 2.5h9a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z',
+  power: 'M12 3v8M7.5 6.3a7 7 0 1 0 9 0',
+  design: 'M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-1.1-.9-1.5-.9-2.5 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5C21 6.3 17 3 12 3zM7.5 11h.01M10 7.5h.01M14.5 7.5h.01',
+  lock: 'M6 10h12v10H6zM8.5 10V7a3.5 3.5 0 0 1 7 0v3',
+  moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z',
+  restart: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
+  up: 'M12 16V4M7 9l5-5 5 5M4 20h16',
+  clip: 'M9 4h6v3H9zM7 5.5H5V21h14V5.5h-2',
+  doc: 'M6 3h8l4 4v14H6zM14 3v4h4',
+  standby: 'M3 7h18v10H3zM12 9.5V12l1.5 1.5',
+  pad: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  check: 'M5 12l5 5 9-10',
+  qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2'
+};
+const svg = (d, s = 22, w = 1.8) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------- показатели ПК ----------
+const MET = {
+  cpu: { name: 'Процессор', icon: I.cpu, unit: '%', v: (m) => m.cpu, sub: () => 'Нагрузка процессора' },
+  ram: { name: 'Память', icon: I.ram, unit: '%', v: (m) => m.ram, sub: (m) => m.ramTotal ? `${(m.ram / 100 * m.ramTotal).toFixed(1).replace('.', ',')} из ${m.ramTotal} ГБ` : 'Оперативная память' },
+  gpu: { name: 'Видеокарта', icon: I.gpu, unit: '%', v: (m) => m.gpu, sub: (m) => m.gpu == null ? 'Данные есть только для NVIDIA' : 'Нагрузка видеокарты' },
+  disk: { name: 'Диск', icon: I.disk, unit: '%', v: (m) => m.disk, sub: (m) => m.diskFree != null ? `${m.diskFree} ГБ свободно` : 'Системный диск' },
+  temp: { name: 'Температура', icon: I.temp, unit: '°', v: (m) => m.temp, sub: (m) => m.temp == null ? 'Нет датчика' : 'Процессор', bad: (v) => v > 85 },
+  net: { name: 'Сеть', icon: I.net, unit: 'Мбит/с', v: (m) => m.net, pct: (v) => Math.min(1, v / 100), sub: () => 'Скорость загрузки', bad: () => false },
+  bat: { name: 'Батарея ПК', icon: I.bat, unit: '%', v: (m) => m.bat, sub: (m) => m.bat == null ? 'Компьютер от сети' : m.plugged ? 'Заряжается' : 'От батареи', bad: (v) => v < 20 }
+};
+const ORDER = Object.keys(MET);
+function metric(k) {
+  const d = MET[k], raw = d.v(L.m), x = L.shown[k];
+  if (raw == null || x == null) return { has: false, txt: '—', pct: 0, bad: false };
+  const v = Math.round(x), pct = d.pct ? d.pct(x) : Math.min(1, x / 100);
+  const bad = d.bad ? d.bad(x) : x > 88;
+  return { has: true, v, pct, bad, txt: v + (d.unit === 'Мбит/с' ? '' : d.unit) };
+}
+
+// ---------- остров ----------
+let islT;
+function island(text, ms = 2600) {
+  const el = $('#island'); $('#islText').textContent = text; el.classList.add('wide');
+  clearTimeout(islT); islT = setTimeout(() => { el.classList.remove('wide'); islandIdle(); }, ms);
+}
+function islandIdle() {
+  $('#island').classList.toggle('on', L.online);
+  if (!$('#island').classList.contains('wide')) $('#islText').textContent = L.online ? L.host + ' в сети' : L.paired ? 'Ищу компьютер…' : 'Не подключено';
+}
+
+// ---------- панель снизу ----------
+const TABS = [['home', 'Главная', I.home], ['files', 'Файлы', I.files], ['remote', 'Пульт', I.power], ['design', 'Дизайн', I.design]];
+function dock() {
+  const d = $('#dock');
+  const pos = { left: ['16px', '0'], center: ['50%', '-50%'], right: ['calc(100% - 16px)', '-100%'] }[S.dockPos];
+  d.style.left = pos[0]; d.style.transform = `translateX(${pos[1]})`;
+  d.classList.toggle('hide', !L.online || L.view === 'setup');
+  d.innerHTML = TABS.map(([id, name, ic]) => `<button class="spring press ${L.view === id ? 'on' : ''} ${S.labels ? 'lbl' : ''}" data-go="${id}" aria-label="${name}">${svg(ic, 23)}${S.labels && L.view === id ? `<span>${name}</span>` : ''}</button>`).join('');
+}
+
+// ---------- экраны ----------
+function go(v) {
+  if (v !== L.view) vib(8);
+  L.view = v; render();
+}
+function render() {
+  if (!L.online && ['home', 'files', 'remote'].includes(L.view)) L.view = 'setup';
+  if (L.online && L.view === 'setup') L.view = 'home';
+  const html = { setup: vSetup, home: vHome, files: vFiles, remote: vRemote, design: vDesign }[L.view]();
+  $('#app').innerHTML = `<div class="view">${html}</div>`;
+  dock(); islandIdle(); live(true);
+}
+
+function groups(list) {
+  return list.map((g) => `<div class="card" style="display:flex;flex-direction:column;gap:12px"><b style="font-size:14px">${g.t}</b><div class="chips">${g.o.join('')}</div></div>`).join('');
+}
+const chip = (text, on, act, val) => `<button class="chip spring press ${on ? 'sel' : ''}" data-set="${act}" data-val='${JSON.stringify(val)}'>${text}</button>`;
+const designGroups = (full) => {
+  const g = [
+    { t: 'Тема', o: Object.entries(THEMES).map(([k, t]) => chip(t.name, S.theme === k, 'theme', k)) },
+    { t: 'Цвет акцента', o: ACCENTS.map((c) => `<button class="sw spring press ${S.accent === c ? 'sel' : ''}" style="background:${c}" data-set="accent" data-val='"${c}"' aria-label="Цвет ${c}"></button>`) },
+    { t: 'Скругление', o: [[30, 'Мягкое'], [20, 'Среднее'], [12, 'Строгое']].map(([v, n]) => chip(n, S.radius === v, 'radius', v)) }
+  ];
+  if (full) g.push(
+    { t: 'Панель снизу: положение', o: [['left', 'Слева'], ['center', 'По центру'], ['right', 'Справа']].map(([v, n]) => chip(n, S.dockPos === v, 'dockPos', v)) },
+    { t: 'Панель снизу: подписи', o: [[false, 'Только значки'], [true, 'С подписью']].map(([v, n]) => chip(n, S.labels === v, 'labels', v)) },
+    { t: 'Виджеты на главной', o: [['grid', 'Кольца'], ['big', 'Одно число'], ['both', 'Оба']].map(([v, n]) => chip(n, S.layout === v, 'layout', v)) });
+  return groups(g);
+};
+
+function vSetup() {
+  return `<h1>${L.paired ? 'Ищу компьютер…' : 'Подключите компьютер'}</h1>
+  <p class="hint" style="font-size:15px">${L.paired ? 'Проверьте, что Phenix запущен на компьютере — значок у часов. Всё остальное появится, как только связь восстановится.' : 'Установите Phenix на компьютер и отсканируйте QR-код. Управление появится после подключения.'}</p>
+  <button class="btn pri spring press" data-act="pair">${L.paired ? 'Подключить заново (QR)' : 'Сканировать QR-код'}</button>
+  <div class="label">Оформление</div>${designGroups(false)}`;
+}
+
+function ring(k, i) {
+  const empty = k === 'none';
+  return `<div><button class="ring spring press" data-pick="${i}" aria-label="${empty ? 'Пустой слот, выбрать показатель' : MET[k].name + ', выбрать другой'}">
+    <svg class="r" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="none" stroke="var(--track)" stroke-width="6.5"/>
+    <circle data-ring="${k}" cx="50" cy="50" r="43" fill="none" stroke="var(--acc)" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="270.2" stroke-dashoffset="270.2" transform="rotate(-90 50 50)" style="transition:stroke .4s;opacity:${empty ? 0 : 1}"/></svg>
+    <span class="in">${svg(empty ? I.none : MET[k].icon, 32, 1.6)}${empty ? '' : `<span class="v" data-txt="${k}">—</span>`}</span></button>
+    <div class="ringLbl">${empty ? 'Добавить' : MET[k].name}</div></div>`;
+}
+function vHome() {
+  const b = MET[S.big];
+  return `<h1>${esc(L.host)}</h1><div class="status"><span class="dot"></span>В сети, канал зашифрован</div>
+  ${S.layout !== 'big' ? `<div class="card grid2" style="gap:14px 18px">${S.slots.map(ring).join('')}</div>` : ''}
+  ${S.layout !== 'grid' ? `<button class="card big spring press" data-act="pickbig" aria-label="Сменить показатель большого виджета">
+     <span class="ico">${svg(b.icon, 32, 1.6)}</span><span class="nm">${b.name}</span>
+     <span class="swap" id="bigBox"><span style="display:flex;align-items:baseline;gap:6px"><span class="num" data-txt="${S.big}" data-raw="1">—</span><span class="unit">${b.unit}</span></span>
+     <span style="display:block;font-size:15px;color:var(--sub);margin-top:6px" data-sub="${S.big}">${b.sub(L.m)}</span></span></button>` : ''}
+  <p class="hint">Нажмите на виджет, чтобы выбрать, что в нём показывать</p>
+  <div class="row">${[['lock', 'Блокировка', I.lock], ['file', 'Файл на ПК', I.up], ['clip', 'Буфер', I.clip]].map(([a, n, ic]) => `<button class="card spring press" style="padding:16px 6px;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:13px;font-weight:600" data-act="${a}"><span style="color:var(--acc)">${svg(ic)}</span>${n}</button>`).join('')}</div>
+  <button class="navcard spring press" data-act="standby"><span class="fic">${svg(I.standby)}</span><span><b style="display:block;font-size:15px">Режим StandBy</b><span class="hint" style="margin:0">Включается сам на зарядке, если повернуть телефон</span></span></button>
+  <button class="navcard spring press" data-act="pad"><span class="fic">${svg(I.pad)}</span><span><b style="display:block;font-size:15px">Саундпад</b><span class="hint" style="margin:0">Свои звуки по нажатию</span></span></button>`;
+}
+
+function vFiles() {
+  return `<h1>Файлы</h1>
+  <button class="btn pri spring press" data-act="file">Отправить файл на компьютер</button>
+  <div class="card" style="padding:6px 18px">${L.files.length ? L.files.slice(0, 30).map((f, i) => `<button class="file" data-open="${i}"><span class="fic">${svg(I.doc, 20)}</span><span style="flex:1;min-width:0"><b style="display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</b><span class="hint" style="margin:0">${(f.size / 1024 / 1024).toFixed(1).replace('.', ',')} МБ, ${f.from}</span></span></button>`).join('') : '<p class="hint" style="padding:12px 0">Здесь появятся файлы с компьютера. Положите файл в папку Phenix/outbox на ПК.</p>'}</div>
+  <div class="label">Буфер обмена</div>
+  <div class="card" style="display:flex;flex-direction:column;gap:10px"><textarea id="clipText" placeholder="Текст синхронизируется в обе стороны">${esc(L.clip || '')}</textarea><button class="btn spring press" data-act="clipSend" style="background:var(--chip)">Отправить на ПК</button></div>`;
+}
+
+const REMOTE = [
+  { id: 'lock', name: 'Заблокировать', hint: 'Нажмите', ic: I.lock },
+  { id: 'sleep', name: 'Сон', hint: 'Нажмите', ic: I.moon },
+  { id: 'restart', name: 'Перезагрузить', hint: 'Удерживайте 1 секунду', ic: I.restart, hold: 1 },
+  { id: 'shutdown', name: 'Выключить', hint: 'Удерживайте 1 секунду', ic: I.power, hold: 1 }
+];
+function vRemote() {
+  const op = L.op;
+  const steps = !op ? '' : (op.kind === 'restart'
+    ? ['Команда отправлена', 'Компьютер подтвердил получение', 'Перезагружается, связь вернётся сама', 'Перезагрузка завершена, снова на связи']
+    : ['Команда отправлена', 'Компьютер подтвердил получение', 'Завершает работу через 15 секунд', 'Компьютер выключен'])
+    .map((t, i) => { const cls = op.err && i === op.step ? 'bad' : i < op.step || (i === 3 && op.step >= 3) ? 'ok' : i === op.step ? 'cur' : '';
+      return `<div class="step ${cls}"><b>${cls === 'ok' ? `<span style="color:#07140C">${svg(I.check, 14, 3)}</span>` : ''}</b>${i === op.step && op.err ? 'Не выполнено: ' + esc(op.err) : t}</div>`; }).join('');
+  return `<h1>Пульт</h1><div class="grid2">${REMOTE.map((r) => `<button class="cmd spring" data-cmd="${r.id}" ${r.hold ? 'data-hold="1"' : ''}>
+    <span class="fill" style="background:${r.hold ? 'var(--red)' : 'var(--acc)'}"></span>
+    <span class="ic" style="background:${hexA(r.hold ? '#FF5A5F' : S.accent, .15)};color:${r.hold ? '#FF5A5F' : 'var(--acc)'}">${svg(r.ic)}</span>
+    <span><b style="display:block;font-size:16px">${r.name}</b><span style="font-size:12px;color:var(--sub)">${r.hint}</span></span></button>`).join('')}</div>
+  ${op ? `<div class="card" style="display:flex;flex-direction:column;gap:12px" role="status"><b>${op.kind === 'restart' ? 'Перезагрузка компьютера' : 'Выключение компьютера'}</b>${steps}</div>` : ''}
+  <button class="btn spring press" data-act="cancel" style="color:var(--sub)">Отменить выключение</button>`;
+}
+
+function vDesign() {
+  return `<h1>Дизайн</h1>${designGroups(true)}
+  <button class="navcard spring press" data-act="standby"><span class="fic">${svg(I.standby)}</span><span><b style="display:block">Режим StandBy</b><span class="hint" style="margin:0">Шаблоны, фото, защита от выгорания</span></span></button>
+  <button class="navcard spring press" data-act="pair"><span class="fic">${svg(I.qr)}</span><span><b style="display:block">Подключить другой компьютер</b><span class="hint" style="margin:0">Сканировать новый QR-код</span></span></button>
+  <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub)">Сбросить оформление</button>`;
+}
+
+// ---------- выбор показателя ----------
+let pickFor = null;
+function sheet(html) { $('#sheet').innerHTML = `<div class="grab"></div>${html}`; $('#sheet').classList.add('on'); $('#scrim').classList.add('on'); }
+function closeSheet() { $('#sheet').classList.remove('on'); $('#scrim').classList.remove('on'); pickFor = null; }
+function picker(slot) {
+  pickFor = slot;
+  const cur = slot === 'big' ? S.big : S.slots[slot];
+  const keys = slot === 'big' ? ORDER : ORDER.concat(['none']);
+  sheet(`<div style="font-size:17px;font-weight:600;padding:0 6px 12px">${slot === 'big' ? 'Что показывать в большом виджете' : 'Что показывать в кольце'}</div>
+   <div class="grid2" style="gap:8px">${keys.map((k) => { const n = k === 'none' ? 'Пусто' : MET[k].name, mm = k === 'none' ? { txt: 'Убрать' } : metric(k);
+     return `<button class="opt spring press ${k === cur ? 'sel' : ''}" data-choose="${k}"><span style="color:var(--acc)">${svg(k === 'none' ? I.none : MET[k].icon)}</span><span><b style="display:block;font-size:14px;font-weight:500">${n}</b><span style="font-size:12px;color:var(--sub)">${mm.txt}</span></span></button>`; }).join('')}</div>`);
+}
+
+// ---------- плавные числа и кольца ----------
+let raf;
+function live(force) {
+  cancelAnimationFrame(raf);
+  const step = () => {
+    let moving = false;
+    for (const k of ORDER) {
+      const t = MET[k].v(L.m);
+      if (t == null) { L.shown[k] = null; continue; }
+      if (L.shown[k] == null) L.shown[k] = t;
+      const d = t - L.shown[k];
+      if (Math.abs(d) > .05) { L.shown[k] += d * .12; moving = true; } else L.shown[k] = t;
+    }
+    document.querySelectorAll('[data-ring]').forEach((c) => { const k = c.dataset.ring; if (k === 'none') return; const mm = metric(k); c.setAttribute('stroke-dashoffset', 270.2 * (1 - mm.pct)); c.setAttribute('stroke', mm.bad ? 'var(--red)' : 'var(--acc)'); });
+    document.querySelectorAll('[data-txt]').forEach((e) => { const mm = metric(e.dataset.txt); e.textContent = e.dataset.raw ? (mm.has ? mm.v : '—') : mm.txt; if (e.dataset.raw) e.style.color = mm.bad ? 'var(--red)' : ''; });
+    document.querySelectorAll('[data-sub]').forEach((e) => { e.textContent = MET[e.dataset.sub].sub(L.m); });
+    if (moving || force) raf = requestAnimationFrame(step);
+    force = false;
+  };
+  raf = requestAnimationFrame(step);
+}
+
+// ---------- нажатия ----------
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-cmd]');
+  if (!t) return;
+  if (t.dataset.go) return go(t.dataset.go);
+  if (t.dataset.set) { S[t.dataset.set] = JSON.parse(t.dataset.val); save(); applyTheme(); vib(6); return render(); }
+  if (t.dataset.pick != null) return picker(+t.dataset.pick);
+  if (t.dataset.choose) {
+    const k = t.dataset.choose, slot = pickFor;
+    if (slot === 'big') S.big = k; else S.slots[slot] = k;
+    save(); closeSheet(); vib(10);
+    if (slot === 'big') { const b = $('#bigBox'); b && b.classList.add('out'); setTimeout(render, 180); } else render();
+    return;
+  }
+  if (t.dataset.open != null) { const f = L.files[+t.dataset.open]; if (f) N.openFile(f.path); return; }
+  if (t.dataset.cmd && !t.dataset.hold) { send(t.dataset.cmd); return; }
+  const a = t.dataset.act;
+  if (a === 'pair') N.pair();
+  else if (a === 'pickbig') picker('big');
+  else if (a === 'file') N.pickFile();
+  else if (a === 'clip') { N.sendClip(''); island('Буфер обмена отправлен на ПК'); }
+  else if (a === 'clipSend') { const v = $('#clipText').value; if (v.trim()) { N.sendClip(v); island('Текст отправлен на ПК'); } }
+  else if (a === 'lock') send('lock');
+  else if (a === 'cancel') send('cancel');
+  else if (a === 'standby') Standby.open(ctx);
+  else if (a === 'pad') Soundpad.open(ctx);
+  else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); island('Оформление сброшено'); }
+});
+$('#scrim').addEventListener('click', closeSheet);
+
+// удержание для перезагрузки и выключения
+let holdT;
+document.addEventListener('pointerdown', (e) => {
+  const t = e.target.closest('[data-hold]'); if (!t) return;
+  t.classList.add('hold'); vib(10);
+  holdT = setTimeout(() => { t.classList.remove('hold'); vib(30); send(t.dataset.cmd); }, 1000);
+});
+const stopHold = () => { clearTimeout(holdT); document.querySelectorAll('.cmd.hold').forEach((x) => x.classList.remove('hold')); };
+document.addEventListener('pointerup', stopHold); document.addEventListener('pointercancel', stopHold);
+
+const NAMES = { lock: 'Блокировка', sleep: 'Сон', restart: 'Перезагрузка', shutdown: 'Выключение', cancel: 'Отмена' };
+function send(a) {
+  const id = N.cmd(a);
+  if (a === 'restart' || a === 'shutdown') { L.op = { id, kind: a, step: 0 }; if (L.view === 'remote') render(); }
+  island(NAMES[a] + ': отправлено');
+}
+
+// ---------- события от приложения ----------
+const ctx = { N, S: () => S, L, island, vib, svg, I, esc, hexA, back: () => { N.orient('user'); render(); } };
+window.phenix = {
+  emit(type, d) {
+    if (type === 'init') { L.paired = d.paired; L.online = d.online; if (d.host) L.host = d.host; render(); }
+    else if (type === 'status') {
+      const was = L.online; L.online = !!d.online; if (d.host) L.host = d.host;
+      if (d.json) L.m = JSON.parse(d.json);
+      if (L.online) L.paired = true;
+      if (was !== L.online) { render(); island(L.online ? L.host + ' на связи' : 'Компьютер отключился'); }
+      else live(); islandIdle();
+      Standby.update && Standby.update(L);
+    }
+    else if (type === 'paired') { L.paired = true; render(); }
+    else if (type === 'clip') { L.clip = d.text; const ta = $('#clipText'); if (ta) ta.value = d.text; island('Буфер с ПК получен'); }
+    else if (type === 'file') {
+      L.files.unshift({ name: d.name, size: d.size || 0, path: d.path, from: d.from || 'с компьютера' });
+      L.files = L.files.slice(0, 50); localStorage.setItem('phenix.files', JSON.stringify(L.files));
+      island('Файл: ' + d.name, 3500); if (L.view === 'files') render();
+    }
+    else if (type === 'sent') island('Отправлено: ' + d.name, 3000);
+    else if (type === 'cmd') {
+      const a = d.a, op = L.op;
+      if (op && (d.id === op.id || (d.stage === 'done' && a === op.kind))) {
+        op.step = { accepted: 1, scheduled: 2, going_down: 2, done: 3 }[d.stage] ?? op.step;
+        if (d.stage === 'failed') op.err = d.err || 'ошибка';
+        if (L.view === 'remote') render();
+      }
+      const msg = { accepted: `${NAMES[a] || 'Команда'}: компьютер получил`, scheduled: `${NAMES[a]} через 15 секунд`, going_down: a === 'restart' ? 'Перезагружается, связь вернётся сама' : 'Компьютер выключается',
+        done: a === 'restart' ? 'Перезагрузка завершена' : a === 'shutdown' ? 'Компьютер выключен' : `${NAMES[a] || 'Команда'}: выполнено`, failed: `${NAMES[a] || 'Команда'} не выполнена: ${d.err || ''}` }[d.stage];
+      if (msg) island(msg, 3500);
+    }
+    else if (type === 'phone') { L.phone = d; autoStandby(); Standby.update && Standby.update(L); }
+    else if (type === 'back') { if (Standby.isOpen()) Standby.close(); else if (Soundpad.isOpen()) Soundpad.close(); else if (L.view !== 'home' && L.online) go('home'); else N.exit && N.exit(); }
+  }
+};
+
+// StandBy включается сам: зарядка + телефон повёрнут горизонтально
+let autoOpened = false;
+function autoStandby() {
+  const land = innerWidth > innerHeight;
+  if (land && L.phone.charging && !Standby.isOpen() && !Soundpad.isOpen()) { autoOpened = true; Standby.open(ctx, true); }
+  else if (autoOpened && Standby.isOpen() && (!land || !L.phone.charging)) { autoOpened = false; Standby.close(); }
+}
+addEventListener('resize', autoStandby);
+
+applyTheme(); render(); N.ready();

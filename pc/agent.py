@@ -8,7 +8,7 @@
 Реле видит только шифротекст. Локально и через реле действует один и тот же протокол."""
 import asyncio, base64, hashlib, hmac, json, os, platform, secrets, socket, struct, subprocess, sys, time
 from pathlib import Path
-import ctypes, logging, random
+import ctypes, logging, random, shutil
 if sys.stdout is None: sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # .exe без консоли
 for _s in (sys.stdout, sys.stderr):  # вывод в файл или канал идёт в кодировке Windows (cp1251), где нет символов QR «█»
     try: _s.reconfigure(encoding="utf-8", errors="replace")
@@ -163,10 +163,38 @@ def unique(folder, name):
     while p.exists(): p = folder / f"{Path(name).stem} ({i}){Path(name).suffix}"; i += 1
     return p
 
+_NET = {"t": time.time(), "b": psutil.net_io_counters().bytes_recv}
+_GPU = {"cmd": shutil.which("nvidia-smi")}
+
+def _net_mbit():
+    now, b = time.time(), psutil.net_io_counters().bytes_recv
+    dt = max(0.5, now - _NET["t"]); v = (b - _NET["b"]) * 8 / dt / 1e6
+    _NET.update(t=now, b=b); return round(v, 1)
+
+def _gpu():
+    if not _GPU["cmd"]: return None   # только NVIDIA; для других видеокарт — нет данных
+    try:
+        out = subprocess.run([_GPU["cmd"], "--query-gpu=utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=3, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        u, t = out.strip().splitlines()[0].split(",")
+        return int(u), int(t)
+    except Exception:
+        return None
+
+def _temp():
+    try:
+        for v in (psutil.sensors_temperatures() or {}).values():
+            if v: return round(v[0].current)
+    except Exception: pass
+    return None
+
 def status():
-    b = psutil.sensors_battery()
-    return {"t": "status", "cpu": psutil.cpu_percent(), "ram": psutil.virtual_memory().percent,
-            "bat": b and round(b.percent), "host": platform.node()}
+    b = psutil.sensors_battery(); g = _gpu()
+    return {"t": "status", "host": platform.node(), "cpu": psutil.cpu_percent(), "ram": psutil.virtual_memory().percent,
+            "ramTotal": round(psutil.virtual_memory().total / 2**30), "disk": psutil.disk_usage(Path.home().anchor).percent,
+            "diskFree": round(psutil.disk_usage(Path.home().anchor).free / 2**30), "net": _net_mbit(),
+            "gpu": g and g[0], "temp": _temp() or (g and g[1]),
+            "bat": b and round(b.percent), "plugged": bool(b and b.power_plugged), "batLeft": b and b.secsleft if b and b.secsleft and b.secsleft > 0 else None}
 
 J = lambda o: json.dumps(o).encode()
 
