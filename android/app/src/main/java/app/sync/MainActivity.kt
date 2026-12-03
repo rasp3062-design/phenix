@@ -115,6 +115,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- До подключения — только подключение и оформление ----------
+    private var pairAnim: PairAnimationView? = null
     private var shownOnline: Boolean? = null
     private fun showArea(online: Boolean) {
         if (shownOnline == online) return
@@ -193,6 +194,7 @@ class MainActivity : AppCompatActivity() {
                 when (intent.action) {
                     SyncService.ACTION_STATUS -> {
                         val online = intent.getBooleanExtra("online", false)
+                        if (online && intent.getBooleanExtra("hello", false)) pairAnim?.success(intent.getStringExtra("host") ?: "")
                         setOnline(online, intent.getStringExtra("host") ?: "Компьютер")
                         statCpu.text = intent.getStringExtra("cpu") ?: "—"
                         statRam.text = intent.getStringExtra("ram") ?: "—"
@@ -287,7 +289,15 @@ class MainActivity : AppCompatActivity() {
             PICK_QR -> {
                 val pairing = data.getStringExtra("pairing") ?: return
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("pairing", pairing).apply()
-                SyncService.start(this); showIsland("Сопряжение выполнено!", 3000)
+                SyncService.start(this); SyncService.reconnect()
+                // Зелёная рамка с краёв к центру → кольцо, пока подключаемся → галочка «Подключение успешно»
+                pairAnim?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                pairAnim = PairAnimationView(this).also { v ->
+                    findViewById<ViewGroup>(R.id.root).addView(v, ViewGroup.LayoutParams(-1, -1))
+                    v.onDone = { if (pairAnim === v) pairAnim = null }
+                    v.startScan()
+                    v.postDelayed({ if (v.waiting) v.fail() }, 20_000)
+                }
             }
         }
     }

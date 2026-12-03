@@ -32,7 +32,7 @@ class QrScanActivity : AppCompatActivity() {
         setDesiredBarcodeFormats(ScanOptions.QR_CODE)
         setPrompt("Наведите камеру на QR-код на экране компьютера")
         setBeepEnabled(false)
-        setOrientationLocked(false)
+        setOrientationLocked(true)   // только вертикально
     })
 
     /** Проверяем, что это код Phenix, и возвращаем его в главный экран. */

@@ -38,7 +38,7 @@ class Identity(val priv: PrivateKey, val pub: ByteArray) {
 /** Данные из QR, который показывает агент на ПК. */
 class Pairing(val pcPub: ByteArray, val room: ByteArray, val psk: ByteArray?, val relay: String, val relayToken: String)
 
-class Session(private val sk: ByteArray, private val rk: ByteArray, private val wire: Wire) {
+class Session(private val sk: ByteArray, private val rk: ByteArray, val wire: Wire) {
     private var sn = 0L; private var rn = 0L
     private fun nonce(n: Long) = ByteArray(12).also { ByteBuffer.wrap(it).putLong(4, n) }
     private fun run(mode: Int, key: ByteArray, n: Long, d: ByteArray) = Cipher.getInstance("ChaCha20-Poly1305")

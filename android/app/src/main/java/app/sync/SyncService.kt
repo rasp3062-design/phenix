@@ -38,6 +38,9 @@ class SyncService : Service() {
         class Cmd(val id: String, val a: String, var sentAt: Long = 0, var tries: Int = 0)
 
         fun isOnline() = online
+        @Volatile private var reset = false
+        /** Новое сопряжение: рвём текущую связь и подключаемся заново уже по новому коду. */
+        fun reconnect() { reset = true; kick() }
         fun start(ctx: Context) { ctx.startForegroundService(Intent(ctx, SyncService::class.java)) }
         fun send(data: ByteArray) { queue.offer(data) }
 
@@ -119,7 +122,7 @@ class SyncService : Service() {
                     val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
                     prefs.edit().putString("pairing", JSONObject(prefs.getString("pairing", "{}")!!).put("psk", "").toString()).apply()
                 }
-                online = true; pause = 1000L
+                online = true; pause = 1000L; reset = false
                 pending.values.forEach { it.tries = 0; push(it) }   // всё, что не дошло до обрыва, — отправить снова
                 val writer = Thread { writeLoop(s) }.apply { isDaemon = true; start() }
                 try { readLoop(s) } finally { online = false; writer.interrupt(); broadcastStatus(false) }
@@ -136,6 +139,7 @@ class SyncService : Service() {
         try {
             var lastPing = 0L
             while (!Thread.currentThread().isInterrupted) {
+                if (reset) { reset = false; s.wire.close(); return }
                 val item = queue.poll(1, TimeUnit.SECONDS)
                 if (item != null) { if (item[0] == 1.toByte()) s.send('B', item.copyOfRange(1, item.size)) else s.send('J', item) }
                 val now = SystemClock.elapsedRealtime()
@@ -155,7 +159,7 @@ class SyncService : Service() {
             if (kind == 'B') { out?.write(data); continue }
             val m = JSONObject(String(data))
             when (m.optString("t")) {
-                "hello" -> broadcastStatus(true, m.optString("host", "Компьютер"))
+                "hello" -> sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер")))
                 "status" -> sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true)
                     .putExtra("host", m.optString("host", "Компьютер")).putExtra("cpu", "${m.optInt("cpu")}%")
                     .putExtra("ram", "${m.optInt("ram")}%").putExtra("bat", if (m.isNull("bat")) "сеть" else "${m.optInt("bat")}%"))
