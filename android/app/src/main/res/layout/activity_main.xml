@@ -80,23 +80,23 @@
 
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="horizontal" android:layout_marginBottom="6dp">
-                <com.google.android.material.button.MaterialButton android:id="@+id/btnLock"
+                <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnLock"
                     style="@style/CmdButton" android:layout_width="0dp" android:layout_weight="1"
                     android:text="Заблокировать"/>
-                <com.google.android.material.button.MaterialButton android:id="@+id/btnSleep"
+                <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnSleep"
                     style="@style/CmdButton" android:layout_width="0dp" android:layout_weight="1"
                     android:text="Спящий режим"/>
             </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="horizontal" android:layout_marginBottom="6dp">
-                <com.google.android.material.button.MaterialButton android:id="@+id/btnRestart"
+                <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnRestart"
                     style="@style/CmdButtonDanger" android:layout_width="0dp" android:layout_weight="1"
                     android:text="Перезагрузить"/>
-                <com.google.android.material.button.MaterialButton android:id="@+id/btnShutdown"
+                <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnShutdown"
                     style="@style/CmdButtonDanger" android:layout_width="0dp" android:layout_weight="1"
                     android:text="Выключить"/>
             </LinearLayout>
-            <com.google.android.material.button.MaterialButton android:id="@+id/btnCancel"
+            <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnCancel"
                 style="@style/CmdButton" android:layout_width="match_parent"
                 android:text="Отменить выключение" android:layout_marginBottom="16dp"/>
 
@@ -110,7 +110,7 @@
                 app:strokeColor="#26262D" app:strokeWidth="1dp">
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:orientation="vertical" android:padding="18dp">
-                    <com.google.android.material.button.MaterialButton android:id="@+id/btnSendFile"
+                    <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnSendFile"
                         style="@style/CmdButton" android:layout_width="match_parent"
                         android:text="Отправить файл на ПК"/>
                     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
@@ -140,13 +140,13 @@
                         android:textColor="#F3F3F7" android:textColorHint="#8D8D99"
                         android:hint="Текст синхронизируется в обе стороны"
                         android:inputType="textMultiLine" android:layout_marginBottom="10dp"/>
-                    <com.google.android.material.button.MaterialButton android:id="@+id/btnClipSend"
+                    <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnClipSend"
                         style="@style/CmdButton" android:layout_width="match_parent"
                         android:text="Отправить на ПК"/>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <com.google.android.material.button.MaterialButton android:id="@+id/btnPair"
+            <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnPair"
                 style="@style/CmdButton" android:layout_width="match_parent"
                 android:text="Сопряжение (сканировать QR)" android:layout_marginBottom="8dp"/>
 
