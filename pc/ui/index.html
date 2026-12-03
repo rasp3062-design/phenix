@@ -46,9 +46,10 @@ aside .in{width:340px;height:100%;overflow:auto;padding:40px 28px 120px;display:
 #dock{position:fixed;bottom:26px;z-index:20;display:flex;gap:4px;padding:6px;border-radius:34px;background:var(--dock);backdrop-filter:blur(22px);box-shadow:0 14px 40px rgba(0,0,0,.28),inset 0 0 0 1px var(--line);transition:left .5s cubic-bezier(.34,1.3,.64,1),transform .5s cubic-bezier(.34,1.3,.64,1)}
 #dock button{height:52px;min-width:52px;border-radius:26px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:600;color:var(--sub)}
 #dock button.on{background:var(--accSoft);color:var(--acc);padding:0 18px}
-#toast{position:fixed;top:18px;left:50%;z-index:40;transform:translateX(-50%) translateY(-60px) scale(.85);opacity:0;background:#000;color:#F5F5F7;border-radius:24px;padding:12px 22px;font-size:14px;font-weight:500;display:flex;align-items:center;gap:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);transition:transform .5s cubic-bezier(.34,1.56,.64,1),opacity .25s}
-#toast.on{transform:translateX(-50%);opacity:1}
-#toast i{width:8px;height:8px;border-radius:50%;background:var(--acc)}
+#toast{position:fixed;top:12px;left:calc((100% - var(--pw, 0px)) / 2);z-index:40;transform:translateX(-50%);background:#000;color:#F5F5F7;height:34px;min-width:140px;border-radius:17px;padding:0 16px;font-size:13px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:10px;white-space:nowrap;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 10px 30px rgba(0,0,0,.3);cursor:pointer;transition:min-width .55s cubic-bezier(.34,1.56,.64,1),height .45s cubic-bezier(.34,1.4,.64,1),border-radius .45s,padding .45s,font-size .3s,left .5s cubic-bezier(.34,1.2,.64,1)}
+#toast.on{min-width:320px;height:48px;border-radius:24px;padding:0 22px;font-size:14px}
+#toast i{width:8px;height:8px;border-radius:50%;background:var(--red);flex:none;transition:background .4s}
+#toast.ok i{background:var(--acc)}
 #scrim{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .3s}
 #scrim.on{opacity:1;pointer-events:auto}
 #modal{position:fixed;left:50%;top:50%;z-index:31;width:560px;background:var(--card);border-radius:30px;padding:26px;transform:translate(-50%,-50%) scale(.92);opacity:0;pointer-events:none;transition:transform .45s cubic-bezier(.34,1.4,.64,1),opacity .25s}
@@ -78,7 +79,7 @@ const call = (m, ...a) => { const x = api(); return x && x[m] ? x[m](...a) : Pro
 const DEF = { theme: 'graphite', accent: '#2BD96B', radius: 28, dockPos: 'center', labels: true, layout: 'both', slots: ['pbat', 'pmem', 'cpu', 'ram'], big: 'pbat', panel: false };
 const S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('phenix.pc') || '{}'));
 const save = () => localStorage.setItem('phenix.pc', JSON.stringify(S));
-const L = { view: 'home', online: false, phone: {}, pc: {}, files: [], mirror: null, mirrorOn: false, cam: false, mic: false, host: '' };
+const L = { island: true, view: 'home', online: false, phone: {}, pc: {}, files: [], mirror: null, mirrorOn: false, cam: false, mic: false, host: '' };
 const THEMES = {
   graphite: { name: 'Графит', bg: '#121214', card: '#1E1E21', chip: '#2A2A2E', panel: '#18181B', text: '#F5F5F7', sub: '#A3A3AA', track: '#2F2F34', dock: 'rgba(40,40,44,.84)', line: 'rgba(255,255,255,.08)' },
   amoled: { name: 'Чёрная', bg: '#000', card: '#161618', chip: '#232326', panel: '#0C0C0D', text: '#F5F5F7', sub: '#A3A3AA', track: '#29292D', dock: 'rgba(30,30,33,.86)', line: 'rgba(255,255,255,.1)' },
@@ -111,7 +112,12 @@ function applyTheme() {
   r.setProperty('--acc', S.accent); r.setProperty('--accSoft', hexA(S.accent, .18)); r.setProperty('--r', S.radius + 'px');
 }
 let toastT;
-function toast(t, ms = 2600) { $('#toastT').textContent = t; $('#toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('#toast').classList.remove('on'), ms); }
+function islandIdle() {
+  const t = $('#toast'); t.classList.toggle('ok', L.online);
+  if (t.classList.contains('on')) return;
+  $('#toastT').textContent = L.online ? `${L.phone.model || 'Телефон'}${L.phone.bat != null ? ' · ' + L.phone.bat + '%' : ''}` : 'Телефон не подключён';
+}
+function toast(t, ms = 2600) { $('#toastT').textContent = t; $('#toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => { $('#toast').classList.remove('on'); islandIdle(); }, ms); }
 
 function dock() {
   const d = $('#dock'), panelW = S.panel ? 340 : 0;
@@ -129,15 +135,15 @@ function head(title) {
 }
 const ringHTML = (k, i) => { const e = k === 'none', v = e ? null : val(k);
   return `<button class="ring spring press" data-pick="${i}" aria-label="${e ? 'Добавить показатель' : MET[k].name}"><span class="o"><svg class="r" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="none" stroke="var(--track)" stroke-width="6"/>
-   <circle cx="50" cy="50" r="43" fill="none" stroke="${isBad(k, v) ? 'var(--red)' : 'var(--acc)'}" stroke-width="6" stroke-linecap="round" stroke-dasharray="270.2" stroke-dashoffset="${270.2 * (1 - Math.min(1, (v || 0) / 100))}" transform="rotate(-90 50 50)" style="transition:stroke-dashoffset .9s cubic-bezier(.22,1,.36,1),stroke .4s;opacity:${e ? 0 : 1}"/></svg>
-   <span class="in">${svg(e ? I.none : MET[k].icon, 34)}${e ? '' : `<span class="v">${v == null ? '—' : v + MET[k].unit}</span>`}</span></span><span style="font-size:13px;text-align:center">${e ? 'Добавить' : MET[k].name}</span></button>`; };
+   <circle data-arc="${k}" cx="50" cy="50" r="43" fill="none" stroke="${isBad(k, v) ? 'var(--red)' : 'var(--acc)'}" stroke-width="6" stroke-linecap="round" stroke-dasharray="270.2" stroke-dashoffset="${270.2 * (1 - Math.min(1, (v || 0) / 100))}" transform="rotate(-90 50 50)" style="transition:stroke-dashoffset .9s cubic-bezier(.22,1,.36,1),stroke .4s;opacity:${e ? 0 : 1}"/></svg>
+   <span class="in">${svg(e ? I.none : MET[k].icon, 34)}${e ? '' : `<span class="v" data-num="${k}">${v == null ? '—' : v + MET[k].unit}</span>`}</span></span><span style="font-size:13px;text-align:center">${e ? 'Добавить' : MET[k].name}</span></button>`; };
 
 function vHome() {
   const b = MET[S.big], bv = val(S.big), both = S.layout === 'both';
   return `${head('Мой телефон')}<p class="hint">Нажмите на виджет, чтобы выбрать показатель</p>
   <div class="grid">${S.layout !== 'big' ? `<div class="card rings" style="grid-column:span ${both ? 8 : 12}">${S.slots.map(ringHTML).join('')}</div>` : ''}
    ${S.layout !== 'grid' ? `<button class="card big spring press" data-act="pickbig" style="grid-column:span ${both ? 4 : 12};text-align:left"><span class="ico">${svg(b.icon, 34)}</span><span style="position:absolute;top:28px;left:28px;font-size:14px;color:var(--sub)">${b.name}</span>
-    <span style="display:flex;align-items:baseline;gap:8px"><span class="num" style="color:${isBad(S.big, bv) ? 'var(--red)' : ''}">${bv == null ? '—' : bv}</span><span style="font-size:34px">${b.unit}</span></span><span style="font-size:17px;color:var(--sub);margin-top:8px">${b.sub(bv)}</span></button>` : ''}</div>
+    <span style="display:flex;align-items:baseline;gap:8px"><span class="num" id="bigNum" style="color:${isBad(S.big, bv) ? 'var(--red)' : ''}">${bv == null ? '—' : bv}</span><span style="font-size:34px">${b.unit}</span></span><span id="bigSub" style="font-size:17px;color:var(--sub);margin-top:8px">${b.sub(bv)}</span></button>` : ''}</div>
   <div class="quick">${[['ring', 'Найти телефон', I.ring], ['file', 'Отправить файл', I.up], ['clip', 'Буфер обмена', I.clip], ['silent', 'Без звука', I.mute]].map(([a, n, ic]) => `<button class="qa spring press lift" data-act="${a}"><span class="i">${svg(ic, 21)}</span>${n}</button>`).join('')}</div>`;
 }
 
@@ -168,11 +174,24 @@ function panel() {
    ${g('Панель: положение', [['left', 'Слева'], ['center', 'По центру'], ['right', 'Справа']].map(([v, n]) => ch(n, S.dockPos === v, 'dockPos', v)).join(''))}
    ${g('Панель: подписи', [[false, 'Только значки'], [true, 'С подписью']].map(([v, n]) => ch(n, S.labels === v, 'labels', v)).join(''))}
    ${g('Виджеты', [['grid', 'Кольца'], ['big', 'Одно число'], ['both', 'Оба']].map(([v, n]) => ch(n, S.layout === v, 'layout', v)).join(''))}
+   ${g('Остров на рабочем столе', [[true, 'Показывать'], [false, 'Скрыть']].map(([v, n]) => `<button class="chip spring press ${L.island === v ? 'sel' : ''}" data-act="isl" data-v="${v}">${n}</button>`).join(''))}
+   <p class="hint" style="margin-top:-8px">Чёрная капсула вверху экрана: заряд телефона, файлы, буфер, камера и микрофон. Нажмите на неё — откроются быстрые кнопки. В играх на весь экран прячется сама.</p>
    <button class="btn spring press" data-act="pair" style="text-align:left">Подключить другой телефон (QR)</button>
    <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub);text-align:left">Сбросить оформление</button>`;
 }
-function render() { $('#main').innerHTML = `<div class="view">${{ home: vHome, phone: vPhone, files: vFiles }[L.view]()}</div>`; dock(); panel(); }
-function refresh() { if (L.view === 'home') render(); }   // живые числа
+let lastView = null;
+function render() { document.documentElement.style.setProperty('--pw', S.panel ? '340px' : '0px'); islandIdle(); const anim = lastView !== L.view; lastView = L.view; $('#main').innerHTML = `<div class="view" style="${anim ? '' : 'animation:none'}">${{ home: vHome, phone: vPhone, files: vFiles }[L.view]()}</div>`; dock(); panel(); }
+// живые числа: меняем только значения, страницу не перерисовываем (иначе она «мигает» каждые 2 секунды)
+function refresh() {
+  islandIdle();
+  if (L.view !== 'home') return;
+  document.querySelectorAll('[data-arc]').forEach((c) => { const k = c.dataset.arc; if (!MET[k]) return; const v = val(k);
+    c.setAttribute('stroke-dashoffset', 270.2 * (1 - Math.min(1, (v || 0) / 100))); c.setAttribute('stroke', isBad(k, v) ? 'var(--red)' : 'var(--acc)'); });
+  document.querySelectorAll("[data-num]").forEach((e) => { const k = e.dataset.num, v = val(k), t = v == null ? '—' : v + MET[k].unit; if (e.textContent !== t) e.textContent = t; });
+  const n = $('#bigNum'), sb = $('#bigSub');
+  if (n) { const v = val(S.big), t = v == null ? '—' : String(v); if (n.textContent !== t) n.textContent = t; n.style.color = isBad(S.big, v) ? 'var(--red)' : ''; }
+  if (sb) { const t = MET[S.big].sub(val(S.big)); if (sb.textContent !== t) sb.textContent = t; }
+}
 
 let pickFor = null;
 function picker(slot) {
@@ -195,6 +214,7 @@ document.addEventListener('click', async (e) => {
   const a = t.dataset.act;
   if (a === 'pickbig') picker('big');
   else if (a === 'pair') call('pair');
+  else if (a === 'isl') { L.island = t.dataset.v === 'true'; call('island', L.island); panel(); toast(L.island ? 'Остров включён' : 'Остров скрыт'); }
   else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); }
   else if (a === 'folder') call('open_folder');
   else if (a === 'file') { const n = await call('send_file'); if (n) toast(`Отправляю на телефон: ${n}`); }
@@ -207,6 +227,7 @@ document.addEventListener('click', async (e) => {
   }
 });
 $('#scrim').addEventListener('click', closeModal);
+$('#toast').addEventListener('click', () => { L.view = 'phone'; render(); });
 // нажатия по экрану телефона → касания на телефоне
 document.addEventListener('mouseup', (e) => {
   const img = e.target.closest('#mirror'); if (!img) return;
@@ -229,7 +250,7 @@ window.phenix = {
   }
 };
 applyTheme(); render();
-window.addEventListener('pywebviewready', () => call('ready'));
+window.addEventListener('pywebviewready', async () => { call('ready'); const v = await call('island_on'); if (v != null) { L.island = v; panel(); } });
 </script>
 </body>
 </html>

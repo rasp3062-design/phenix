@@ -2,7 +2,7 @@
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
 const N = window.Native || { cmd: () => '', pickFile() {}, sendClip() {}, pair() {}, openFile() {}, vibrate() {}, orient() {}, keepOn() {}, ready() {},
-  screen() {}, screenSeq: () => 0, input() {}, media() {}, mediaState() {}, accessOpen() {}, appInfo() {}, padUpload() {}, padPlay() {}, padStop() {}, padMonitor() {}, padHas() {}, online: () => false };
+  screen() {}, screenSeq: () => 0, input() {}, media() {}, mediaState() {}, accessOpen() {}, appInfo() {}, padUpload() {}, padPlay() {}, padStop() {}, padMonitor() {}, padHas() {}, online: () => false, island() {}, islandState() {} };
 const vib = (ms) => { try { N.vibrate(ms); } catch (e) {} };
 
 // ---------- настройки (сохраняются) ----------
@@ -12,7 +12,7 @@ const save = () => localStorage.setItem('phenix.ui', JSON.stringify(S));
 
 // ---------- живое состояние ----------
 const L = { view: 'home', paired: false, online: false, host: 'Компьютер', m: {}, shown: {}, files: JSON.parse(localStorage.getItem('phenix.files') || '[]'),
-  op: null, phone: { charging: false, level: 0 }, media: { cam: false, mic: false, mirror: false, access: false } };
+  op: null, phone: { charging: false, level: 0 }, media: { cam: false, mic: false, mirror: false, access: false }, isl: { on: true, allowed: false, above: false } };
 
 const THEMES = {
   graphite: { name: 'Графит', bg: '#121214', card: '#1E1E21', chip: '#2A2A2E', text: '#F5F5F7', sub: '#A3A3AA', track: '#2F2F34', dock: 'rgba(40,40,44,.82)', line: 'rgba(255,255,255,.08)' },
@@ -105,13 +105,16 @@ function dock() {
 // ---------- экраны ----------
 function go(v) {
   if (v !== L.view) vib(8);
+  if (v === 'design' && N.islandState) N.islandState();
   L.view = v; render();
 }
+let lastView = null;
 function render() {
   if (!L.online && ['home', 'files', 'remote'].includes(L.view)) L.view = 'setup';
   if (L.online && L.view === 'setup') L.view = 'home';
   const html = { setup: vSetup, home: vHome, files: vFiles, remote: vRemote, design: vDesign }[L.view]();
-  $('#app').innerHTML = `<div class="view">${html}</div>`;
+  const anim = lastView !== L.view; lastView = L.view;   // анимация появления — только при смене раздела
+  $('#app').innerHTML = `<div class="view" style="${anim ? '' : 'animation:none'}">${html}</div>`;
   dock(); islandIdle(); live(true);
 }
 
@@ -197,7 +200,13 @@ function vRemote() {
 }
 
 function vDesign() {
-  return `<h1>Дизайн</h1>${designGroups(true)}
+  const on = L.isl.on && L.isl.allowed;
+  return `<h1>Дизайн</h1>
+  <button class="card spring press" data-act="isl" aria-pressed="${on}" style="display:flex;flex-direction:column;gap:14px;text-align:left">
+   <span style="display:flex;justify-content:center;padding:8px 0 4px"><span class="isl-demo ${on ? 'on' : ''}"><i></i><s></s><b>38%</b></span></span>
+   <span style="display:flex;align-items:center;gap:12px"><span style="flex:1"><b style="display:block;font-size:16px">Динамический остров</b><span class="hint" style="margin:0">${on ? (L.isl.above ? 'Включён поверх всех приложений и строки состояния' : 'Включён поверх всех приложений. Чтобы он был и над строкой состояния, включите «Управление Phenix» в разделе «Пульт»') : 'Капсула вокруг камеры: связь с ПК, файлы, команды, камера и микрофон. Нажмите — откроются показатели ПК и кнопки'}</span></span>
+   <span style="flex:none;width:46px;height:28px;border-radius:14px;background:${on ? 'var(--acc)' : 'var(--track)'};position:relative"><i style="position:absolute;top:3px;left:${on ? 21 : 3}px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .35s cubic-bezier(.34,1.56,.64,1)"></i></span></span></button>
+  ${designGroups(true)}
   <button class="navcard spring press" data-act="standby"><span class="fic">${svg(I.standby)}</span><span><b style="display:block">Режим StandBy</b><span class="hint" style="margin:0">Шаблоны, фото, защита от выгорания</span></span></button>
   <button class="navcard spring press" data-act="pair"><span class="fic">${svg(I.qr)}</span><span><b style="display:block">Подключить другой компьютер</b><span class="hint" style="margin:0">Сканировать новый QR-код</span></span></button>
   <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub)">Сбросить оформление</button>`;
@@ -266,6 +275,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'standby') Standby.open(ctx);
   else if (a === 'pad') Soundpad.open(ctx);
   else if (a === 'pcscreen') PcScreen.open(ctx);
+  else if (a === 'isl') { const on = !(L.isl.on && L.isl.allowed); L.isl.on = on; N.island && N.island(on); vib(10); render(); if (on && !L.isl.allowed) island('Разрешите Phenix «Поверх других приложений»', 4000); }
   else if (a === 'access') { if (L.media.access) island('Управление уже включено'); else N.accessOpen(); }
   else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); island('Оформление сброшено'); }
 });
@@ -323,6 +333,8 @@ window.phenix = {
     else if (type === 'phone') { L.phone = d; autoStandby(); Standby.update && Standby.update(L); }
     else if (type === 'media') { L.media = Object.assign(L.media, d); if (L.view === 'remote') render(); }
     else if (type === 'toast') island(d.text, 3500);
+    else if (type === 'island') { L.isl = d; if (L.view === 'design') render(); }
+    else if (type === 'open') { if (d.view === 'pcscreen' && L.online) PcScreen.open(ctx); }
     else if (type === 'cam' && d.err) island('Камера: ' + d.err, 4500);
     else if (type === 'mic' && d.err) island(d.err, 5000);
     else if (type === 'pad_has' || type === 'pad_err') Soundpad.event(type, d);

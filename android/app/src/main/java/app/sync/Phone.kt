@@ -74,11 +74,13 @@ object Phone {
         nm.notify(7, NotificationCompat.Builder(ctx, CH).setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
             .setContentTitle("Компьютер ищет телефон").setContentText("Нажмите, чтобы выключить звук")
             .setContentIntent(stop).addAction(0, "Нашёл", stop).setDeleteIntent(stop).setOngoing(true).build())
+        Island.show("ring", "Компьютер ищет телефон", "Нажмите, чтобы выключить звук", 60_000)
         main.postDelayed({ stopRing(ctx) }, 60_000)
     }
 
     fun stopRing(ctx: Context? = SyncService.app) {
         main.removeCallbacksAndMessages(null)
+        if (tone != null) Island.show("ok", "Звук выключен", "")
         tone?.stop(); tone = null
         ctx ?: return
         ctx.getSystemService(VibratorManager::class.java).defaultVibrator.cancel()
@@ -88,6 +90,7 @@ object Phone {
     /** «Без звука» с компьютера: звонки и уведомления на вибрацию. */
     fun silent(ctx: Context) = main.post {
         val ok = runCatching { ctx.getSystemService(AudioManager::class.java).ringerMode = AudioManager.RINGER_MODE_VIBRATE }.isSuccess
+        if (ok) Island.show("ok", "Звук выключен с компьютера", "Включена вибрация")
         SyncService.json(JSONObject().put("t", "toast").put("text", if (ok) "Телефон переведён в режим вибрации" else "Телефон не разрешил выключить звук (включён «Не беспокоить»)"))
     }
 }
@@ -129,6 +132,7 @@ class PhenixAccess : AccessibilityService() {
     companion object {
         @Volatile private var inst: PhenixAccess? = null
         fun enabled() = inst != null
+        fun service(): PhenixAccess? = inst
         fun tap(x: Double, y: Double) {
             val s = inst ?: return
             val b = s.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
@@ -139,8 +143,8 @@ class PhenixAccess : AccessibilityService() {
             inst?.performGlobalAction(when (k) { "home" -> AccessibilityService.GLOBAL_ACTION_HOME; "recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS; else -> AccessibilityService.GLOBAL_ACTION_BACK })
         }
     }
-    override fun onServiceConnected() { inst = this }
-    override fun onUnbind(i: Intent?): Boolean { inst = null; return super.onUnbind(i) }
+    override fun onServiceConnected() { inst = this; Island.refresh(this) }
+    override fun onUnbind(i: Intent?): Boolean { inst = null; Island.refresh(applicationContext); return super.onUnbind(i) }
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
     override fun onInterrupt() {}
 }
@@ -163,7 +167,7 @@ class MicService : Service() {
         if (i?.action == "stop") { stopSelf(); return START_NOT_STICKY }
         if (running) return START_NOT_STICKY
         fgNotice(this, 11, "Телефон работает как микрофон компьютера", ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        running = true; go = true
+        running = true; go = true; Island.live(mic = true)
         SyncService.json(JSONObject().put("t", "mic_start"))
         Thread {
             val rate = 48000; val chunk = rate / 50 * 2
@@ -178,7 +182,7 @@ class MicService : Service() {
         }.start()
         return START_NOT_STICKY
     }
-    override fun onDestroy() { go = false; running = false; SyncService.json(JSONObject().put("t", "mic_stop")); super.onDestroy() }
+    override fun onDestroy() { go = false; running = false; Island.live(mic = false); SyncService.json(JSONObject().put("t", "mic_stop")); super.onDestroy() }
     override fun onBind(i: Intent?): IBinder? = null
 }
 
@@ -195,7 +199,7 @@ class MirrorService : Service() {
         val data = i?.getParcelableExtra("data", Intent::class.java) ?: run { stopSelf(); return START_NOT_STICKY }
         fgNotice(this, 12, "Экран телефона показывается на компьютере", ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         val p = getSystemService(MediaProjectionManager::class.java).getMediaProjection(i.getIntExtra("code", 0), data) ?: run { stopSelf(); return START_NOT_STICKY }
-        proj = p; running = true
+        proj = p; running = true; Island.live(mirror = true)
         val ht = HandlerThread("mirror").also { it.start() }; thread = ht
         val h = Handler(ht.looper)
         p.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopSelf() } }, h)
@@ -225,7 +229,7 @@ class MirrorService : Service() {
     }
 
     override fun onDestroy() {
-        running = false
+        running = false; Island.live(mirror = false)
         vd?.release(); reader?.close(); runCatching { proj?.stop() }; thread?.quitSafely()
         SyncService.json(JSONObject().put("t", "mirror_stop"))
         super.onDestroy()

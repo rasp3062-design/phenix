@@ -124,6 +124,10 @@ class App:
             asyncio.run_coroutine_threadsafe(self.sess.send(b"J", J(obj)), self.loop)
 
     def push(self, kind, data): self.ui.push(kind, data)
+    def act(self, *a, **k): self.ui.act(*a, **k)
+    def ui_ready_island(self):
+        self.ui.island.push("online", {"online": bool(self.sess), "model": self.phone.get("model")})
+        if self.phone: self.ui.island.push("phone", self.phone)
     def ui_ready(self):
         self.ui.ready = True
         self.push("online", {"online": bool(self.sess), "model": self.phone.get("model")})
@@ -299,11 +303,15 @@ async def _serve(sess):
 
     async def listen():
         nonlocal screen_task
-        f = None; fname = ""
+        f = None; fname = ""; fsize = fgot = 0; fshown = -1
         while True:
             k, d = await asyncio.wait_for(sess.recv(), 30)
             if k == b"B":
-                if f: f.write(d)
+                if f:
+                    f.write(d); fgot += len(d)
+                    pc = fgot * 20 // fsize if fsize else 0
+                    if pc != fshown and not fname.startswith("__pad__"):
+                        fshown = pc; APP.act("down", "Файл с телефона", fname, 8000, fgot / fsize if fsize else 0)
                 continue
             if k == b"A":  # голос с микрофона телефона → виртуальный микрофон
                 MIX.mic_pcm(d); continue
@@ -360,9 +368,11 @@ async def _serve(sess):
             if t == "pad_monitor": MIX.monitor = bool(m.get("on")); continue
             if t == "pad_has":   # какие звуки саундпада уже есть на ПК
                 await sess.send(b"J", J({"t": "pad_has", "ids": [p.stem for p in PADS.glob("*.wav")]})); continue
-            elif t == "clip": last["clip"] = str(m["text"])[:20000]; pyperclip.copy(last["clip"])
+            elif t == "clip":
+                last["clip"] = str(m["text"])[:20000]; pyperclip.copy(last["clip"])
+                APP.act("clip", "Скопировано с телефона", last["clip"].replace("\n", " ")[:60], 3000)
             elif t == "file_start":
-                fname = Path(str(m["name"])).name
+                fname = Path(str(m["name"])).name; fsize = int(m.get("size") or 0); fgot = 0; fshown = -1
                 if fname.startswith("__pad__"):   # звук саундпада — в свою папку, не в «Входящие»
                     f = open(PADS / (fname[7:].rsplit(".", 1)[0] + ".wav"), "wb")
                 else:
@@ -373,7 +383,8 @@ async def _serve(sess):
                     try: MIX.store(path.stem, path.read_bytes())
                     except Exception as e: log(f"pad store: {e}")
                 else:
-                    APP.push_files(); APP.push("toast", {"text": "Файл с телефона: " + path.name})
+                    APP.push_files(); APP.act("ok", "Файл с телефона получен", path.name, 3500)
+                    if APP.ui.ready: APP.ui.win.evaluate_js(f"window.phenix&&phenix.emit('toast',{json.dumps({'text': 'Файл с телефона: ' + path.name}, ensure_ascii=False)})")
 
     async def push():
         n = 0
@@ -384,9 +395,14 @@ async def _serve(sess):
             for p in OUTBOX.iterdir():
                 if p.is_file() and time.time() - p.stat().st_mtime > 2:
                     await sess.send(b"J", J({"t": "file_start", "name": p.name, "size": p.stat().st_size}))
+                    total, sent, shown = p.stat().st_size, 0, -1
                     with open(p, "rb") as fh:
-                        while c := fh.read(49152): await sess.send(b"B", c)
-                    await sess.send(b"J", J({"t": "file_end"})); p.rename(unique(SENT, p.name)); APP.push_files()
+                        while c := fh.read(49152):
+                            await sess.send(b"B", c); sent += len(c)
+                            pc = sent * 20 // total if total else 0
+                            if pc != shown: shown = pc; APP.act("up", "Отправляю на телефон", p.name, 8000, sent / total if total else 0)
+                    await sess.send(b"J", J({"t": "file_end"})); APP.act("ok", "Отправлено на телефон", p.name, 3000)
+                    p.rename(unique(SENT, p.name)); APP.push_files()
             n += 1; await asyncio.sleep(1)
 
     ts = [asyncio.create_task(x) for x in (listen(), push())]

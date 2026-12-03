@@ -42,7 +42,7 @@ class CameraActivity : AppCompatActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        instance = this
+        instance = this; Island.live(cam = true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val d = resources.displayMetrics.density
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -110,7 +110,7 @@ class CameraActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        if (instance === this) instance = null
+        if (instance === this) { instance = null; Island.live(cam = false) }
         SyncService.json(JSONObject().put("t", "cam_stop"))
         worker.shutdown()
         super.onDestroy()

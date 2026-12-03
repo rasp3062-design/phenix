@@ -81,9 +81,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.getStringExtra("req")?.let { startMedia(it) } }
-    override fun onResume() { super.onResume(); Remote.visible = true; emitMedia() }
-    override fun onPause() { Remote.visible = false; super.onPause() }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent); intent.getStringExtra("req")?.let { startMedia(it) }
+        intent.getStringExtra("open")?.let { emit("open", JSONObject().put("view", it)) }
+    }
+    override fun onResume() { super.onResume(); Remote.visible = true; emitMedia(); islandState(); Island.refresh(this) }
+    override fun onPause() { Remote.visible = false; Island.refresh(this); super.onPause() }
+    private fun islandState() = emit("island", JSONObject().put("on", prefs.getBoolean("island", true)).put("allowed", android.provider.Settings.canDrawOverlays(this))
+        .put("above", PhenixAccess.enabled()))
     private fun emitMedia() = emit("media", JSONObject().put("cam", CameraActivity.instance != null).put("mic", MicService.running)
         .put("mirror", MirrorService.running).put("access", PhenixAccess.enabled()))
 
@@ -105,6 +110,7 @@ class MainActivity : AppCompatActivity() {
         })
         listen()
         intent.getStringExtra("req")?.let { startMedia(it) }
+        intent.getStringExtra("open")?.let { v -> web.postDelayed({ emit("open", JSONObject().put("view", v)) }, 900) }
         if (prefs.contains("pairing")) runCatching { SyncService.start(this) }
         // HyperOS иногда не умеет открыть этот экран — тогда просто пропускаем
         runCatching {
@@ -247,6 +253,14 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface fun padStop(id: String) = SyncService.json(JSONObject().put("t", "pad_stop").apply { if (id.isNotEmpty()) put("id", id) })
         @JavascriptInterface fun padMonitor(on: Boolean) = SyncService.json(JSONObject().put("t", "pad_monitor").put("on", on))
         @JavascriptInterface fun padHas() = SyncService.json(JSONObject().put("t", "pad_has"))
+        // ---------- остров поверх всех приложений ----------
+        @JavascriptInterface fun island(on: Boolean) = runOnUiThread {
+            prefs.edit().putBoolean("island", on).apply()
+            if (on && !android.provider.Settings.canDrawOverlays(this@MainActivity))
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+            Island.refresh(this@MainActivity); islandState()
+        }
+        @JavascriptInterface fun islandState() = this@MainActivity.islandState()
         @JavascriptInterface fun online(): Boolean = SyncService.isOnline()
         @JavascriptInterface fun exit() = runOnUiThread { moveTaskToBack(true) }
     }
