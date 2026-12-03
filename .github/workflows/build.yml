@@ -1,0 +1,86 @@
+# Собирает Phenix-Setup.exe и Phenix.apk.
+# Запуск: вкладка Actions → «Сборка Phenix» → Run workflow,
+# или тег v1.0.0 — тогда оба файла появятся на странице Releases.
+name: Сборка Phenix
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Установщик для Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Зависимости
+        run: |
+          pip install -r pc/requirements.txt
+          pip install pyinstaller
+      - name: Phenix-PC.exe
+        run: >
+          pyinstaller pc/agent.py --onefile --noconsole --name Phenix-PC --distpath dist
+          --hidden-import zeroconf._utils.ipaddress --hidden-import zeroconf._handlers.answers
+          --collect-submodules zeroconf --collect-submodules cryptography
+      - uses: microsoft/setup-msbuild@v2
+      - name: Phenix Camera (64 и 32 бита)
+        shell: pwsh
+        run: |
+          foreach ($p in "x64","Win32") { msbuild camera\src\softcam\softcam.vcxproj /m /p:Configuration=Release /p:Platform=$p /p:SolutionDir="$PWD\camera\" }
+          Copy-Item camera\x64\Release\softcam.dll dist\PhenixCamera64.dll
+          Copy-Item camera\Win32\Release\softcam.dll dist\PhenixCamera32.dll
+      - name: Phenix-Setup.exe
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $env:PHENIX_VERSION = "${{ github.ref_type == 'tag' && github.ref_name || '1.0.0' }}".TrimStart('v')
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\Phenix.iss
+      - uses: actions/upload-artifact@v4
+        with: { name: Phenix-Setup, path: dist/Phenix-Setup.exe }
+
+  android:
+    name: Приложение для Android
+    runs-on: ubuntu-latest
+    env:
+      KS: ${{ secrets.PHENIX_KEYSTORE_B64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.7" }
+      - name: Ключ подписи (если задан в секретах)
+        if: env.KS != ''
+        run: echo "$KS" | base64 -d > $RUNNER_TEMP/phenix.jks && echo "PHENIX_KEYSTORE=$RUNNER_TEMP/phenix.jks" >> $GITHUB_ENV
+      - name: Phenix.apk
+        working-directory: android
+        env:
+          PHENIX_KS_PASS: ${{ secrets.PHENIX_KS_PASS }}
+          PHENIX_KEY_ALIAS: ${{ secrets.PHENIX_KEY_ALIAS }}
+          PHENIX_KEY_PASS: ${{ secrets.PHENIX_KEY_PASS }}
+        run: |
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../Phenix.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: Phenix-apk, path: Phenix.apk }
+
+  release:
+    name: Выложить в Releases
+    if: github.ref_type == 'tag'
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Phenix-Setup.exe
+            Phenix.apk

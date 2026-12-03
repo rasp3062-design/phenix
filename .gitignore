@@ -1,0 +1,10 @@
+dist/
+build/dist/
+**/__pycache__/
+android/.gradle/
+android/**/build/
+camera/x64/
+camera/Win32/
+server/node_modules/
+server/tmp/
+*.jks

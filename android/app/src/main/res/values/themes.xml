@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#8B9BFF</item>
+        <item name="colorPrimaryVariant">#6B7FDF</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+    </style>
+    <style name="CmdButton" parent="Widget.MaterialComponents.Button.OutlinedButton">
+        <item name="android:textColor">#F3F3F7</item>
+        <item name="strokeColor">#26262D</item>
+        <item name="backgroundTint">#121216</item>
+        <item name="cornerRadius">22dp</item>
+        <item name="android:paddingTop">14dp</item>
+        <item name="android:paddingBottom">14dp</item>
+        <item name="android:layout_margin">4dp</item>
+    </style>
+    <style name="CmdButtonDanger" parent="CmdButton">
+        <item name="strokeColor">#4A2327</item>
+    </style>
+</resources>

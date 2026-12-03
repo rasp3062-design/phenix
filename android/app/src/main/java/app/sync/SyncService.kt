@@ -1,0 +1,191 @@
+package app.sync
+
+import android.app.*
+import android.content.*
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.Uri
+import android.os.*
+import android.provider.OpenableColumns
+import android.util.Base64
+import androidx.core.app.NotificationCompat
+import org.json.JSONObject
+import java.io.*
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+/**
+ * Фоновая связь Phenix.
+ * - Сама переподключается: после перезагрузки ПК, смены сети, перезагрузки телефона (BootReceiver).
+ * - Команды доставляются надёжно: у каждой свой id, телефон повторяет её, пока ПК не ответит,
+ *   а ПК по id не выполнит одну команду дважды.
+ * - Шаги команды приходят в приложение: accepted → scheduled → going_down → done (или failed).
+ */
+class SyncService : Service() {
+    companion object {
+        const val ACTION_STATUS = "app.sync.STATUS"
+        const val ACTION_CLIP = "app.sync.CLIP"
+        const val ACTION_FILE = "app.sync.FILE"
+        const val ACTION_CMD = "app.sync.CMD"      // extras: id, a, stage, err
+        private const val CH = "phenix"
+        private val queue = LinkedBlockingQueue<ByteArray>(256)
+        private val pending = ConcurrentHashMap<String, Cmd>()   // команды без ответа «принято»
+        private val wake = Object()
+        @Volatile private var online = false
+
+        class Cmd(val id: String, val a: String, var sentAt: Long = 0, var tries: Int = 0)
+
+        fun start(ctx: Context) { ctx.startForegroundService(Intent(ctx, SyncService::class.java)) }
+        fun send(data: ByteArray) { queue.offer(data) }
+
+        /** Отправить команду ПК. Возвращает id, по нему приходят шаги в ACTION_CMD. */
+        fun command(a: String): String {
+            val c = Cmd(UUID.randomUUID().toString().take(12), a)
+            pending[c.id] = c
+            if (online) push(c)
+            return c.id
+        }
+
+        private fun push(c: Cmd) {
+            c.sentAt = SystemClock.elapsedRealtime(); c.tries++
+            queue.offer(JSONObject().put("t", "cmd").put("a", c.a).put("id", c.id).toString().toByteArray())
+        }
+
+        /** Разбудить цикл переподключения прямо сейчас (появилась сеть). */
+        fun kick() { synchronized(wake) { wake.notifyAll() } }
+
+        fun sendFile(ctx: Context, uri: Uri) {
+            Thread {
+                val name = ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else "file"
+                } ?: "file"
+                val input = ctx.contentResolver.openInputStream(uri) ?: return@Thread
+                queue.put(JSONObject().put("t", "file_start").put("name", name).toString().toByteArray())
+                input.use { s -> val buf = ByteArray(49152); while (true) { val n = s.read(buf); if (n <= 0) break; queue.put(byteArrayOf(1) + buf.copyOf(n)) } }
+                queue.put(JSONObject().put("t", "file_end").toString().toByteArray())
+            }.start()
+        }
+    }
+
+    private lateinit var net: ConnectivityManager.NetworkCallback
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CH, "Phenix", NotificationManager.IMPORTANCE_LOW))
+        startForeground(1, NotificationCompat.Builder(this, CH).setContentTitle("Phenix")
+            .setContentText("Связь с компьютером").setSmallIcon(android.R.drawable.stat_notify_sync).setOngoing(true).build())
+        // Сеть появилась или сменилась — пробуем сразу, не дожидаясь паузы
+        net = object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { kick() } }
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(net)
+        Thread(::loop, "phenix-loop").apply { isDaemon = true; start() }
+    }
+
+    override fun onStartCommand(i: Intent?, f: Int, id: Int) = START_STICKY   // система перезапустит сервис, если убьёт
+    override fun onDestroy() { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(net) }; super.onDestroy() }
+    override fun onBind(i: Intent?): IBinder? = null
+
+    private fun identity(): Identity {
+        val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
+        val raw = prefs.getString("identity", null)
+        if (raw == null) {
+            val id = Identity.create()
+            prefs.edit().putString("identity", Base64.encodeToString(id.priv.encoded, Base64.NO_WRAP) + ":" + Base64.encodeToString(id.pub, Base64.NO_WRAP)).apply()
+            return id
+        }
+        val (k, p) = raw.split(":")
+        val pk = java.security.KeyFactory.getInstance("Ed25519").generatePrivate(java.security.spec.PKCS8EncodedKeySpec(Base64.decode(k, Base64.DEFAULT)))
+        return Identity(pk, Base64.decode(p, Base64.DEFAULT))
+    }
+
+    private fun pairing(): Pairing? {
+        val raw = getSharedPreferences("phonesync", MODE_PRIVATE).getString("pairing", null) ?: return null
+        val p = JSONObject(raw)
+        val b = { s: String -> Base64.decode(s, Base64.DEFAULT) }
+        return Pairing(b(p.getString("pc")), b(p.getString("room")), p.optString("psk").takeIf { it.isNotEmpty() }?.let(b), p.optString("relay"), p.optString("rt"))
+    }
+
+    private fun loop() {
+        var pause = 1000L
+        while (true) {
+            try {
+                val p = pairing()
+                if (p == null) { sleep(2000); continue }
+                val s = connect(applicationContext, identity(), p)
+                if (p.psk != null) {   // одноразовый код сопряжения больше не нужен
+                    val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
+                    prefs.edit().putString("pairing", JSONObject(prefs.getString("pairing", "{}")!!).put("psk", "").toString()).apply()
+                }
+                online = true; pause = 1000L
+                pending.values.forEach { it.tries = 0; push(it) }   // всё, что не дошло до обрыва, — отправить снова
+                val writer = Thread { writeLoop(s) }.apply { isDaemon = true; start() }
+                try { readLoop(s) } finally { online = false; writer.interrupt(); broadcastStatus(false) }
+            } catch (e: Exception) {
+                online = false
+            }
+            sleep(pause); pause = (pause * 2).coerceAtMost(30_000L)   // 1, 2, 4… до 30 с; появление сети будит раньше
+        }
+    }
+
+    private fun sleep(ms: Long) { synchronized(wake) { runCatching { wake.wait(ms) } } }
+
+    private fun writeLoop(s: Session) {
+        try {
+            var lastPing = 0L
+            while (!Thread.currentThread().isInterrupted) {
+                val item = queue.poll(1, TimeUnit.SECONDS)
+                if (item != null) { if (item[0] == 1.toByte()) s.send('B', item.copyOfRange(1, item.size)) else s.send('J', item) }
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastPing > 10_000) { s.send('J', """{"t":"ping"}""".toByteArray()); lastPing = now }
+                // нет ответа «принято» 3 секунды — повторяем, до 5 раз
+                pending.values.filter { now - it.sentAt > 3000 }.forEach {
+                    if (it.tries >= 5) { pending.remove(it.id); cmdEvent(it.id, it.a, "failed", "ПК не ответил") } else push(it)
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun readLoop(s: Session) {
+        var out: FileOutputStream? = null; var name = ""
+        while (true) {
+            val (kind, data) = s.recv()
+            if (kind == 'B') { out?.write(data); continue }
+            val m = JSONObject(String(data))
+            when (m.optString("t")) {
+                "hello" -> broadcastStatus(true, m.optString("host", "Компьютер"))
+                "status" -> sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true)
+                    .putExtra("host", m.optString("host", "Компьютер")).putExtra("cpu", "${m.optInt("cpu")}%")
+                    .putExtra("ram", "${m.optInt("ram")}%").putExtra("bat", if (m.isNull("bat")) "сеть" else "${m.optInt("bat")}%"))
+                "ack" -> {
+                    val id = m.optString("id"); val stage = m.optString("stage")
+                    pending.remove(id)   // любой ответ = команда дошла
+                    cmdEvent(id, m.optString("a"), stage, m.optString("err"))
+                    if (stage == "done" && m.optString("a") == "restart") send(JSONObject().put("t", "seen").put("id", id).toString().toByteArray())
+                }
+                "clip" -> sendBroadcast(Intent(ACTION_CLIP).setPackage(packageName).putExtra("text", m.optString("text")))
+                "file_start" -> { name = File(m.optString("name", "file")).name; out = FileOutputStream(File(getExternalFilesDir(null), name)) }
+                "file_end" -> {
+                    out?.close(); out = null
+                    val f = File(getExternalFilesDir(null), name)
+                    sendBroadcast(Intent(ACTION_FILE).setPackage(packageName).putExtra("name", name).putExtra("path", f.absolutePath).putExtra("size", f.length()))
+                }
+            }
+        }
+    }
+
+    private fun cmdEvent(id: String, a: String, stage: String, err: String) =
+        sendBroadcast(Intent(ACTION_CMD).setPackage(packageName).putExtra("id", id).putExtra("a", a).putExtra("stage", stage).putExtra("err", err))
+
+    private fun broadcastStatus(online: Boolean, host: String = "Компьютер") =
+        sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", online).putExtra("host", host))
+}
+
+/** Запускает связь после перезагрузки телефона. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, i: Intent) {
+        if (i.action == Intent.ACTION_BOOT_COMPLETED &&
+            ctx.getSharedPreferences("phonesync", Context.MODE_PRIVATE).contains("pairing")) SyncService.start(ctx)
+    }
+}

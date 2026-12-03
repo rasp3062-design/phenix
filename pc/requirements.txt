@@ -1,0 +1,7 @@
+cryptography>=42
+websockets>=12
+zeroconf
+qrcode
+pyperclip
+psutil
+pillow

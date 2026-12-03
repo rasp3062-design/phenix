@@ -1,0 +1,325 @@
+"""Phenix — агент для ПК.
+Первый запуск:  python agent.py --pair      (QR для телефона)
+Автозапуск:      python agent.py --install   (после перезагрузки агент поднимется и переподключится сам)
+Отключить:       python agent.py --uninstall
+Дальше:  python agent.py
+Удалённый режим (необязательно): SYNC_SERVER=wss://sync.example.com SYNC_TOKEN=токен-реле
+Защита: Ed25519 (кто есть кто) + X25519 (одноразовые ключи сессии) + HKDF + ChaCha20-Poly1305.
+Реле видит только шифротекст. Локально и через реле действует один и тот же протокол."""
+import asyncio, base64, hashlib, hmac, json, os, platform, secrets, socket, struct, subprocess, sys, time
+from pathlib import Path
+import logging, random
+if sys.stdout is None: sys.stdout = sys.stderr = open(os.devnull, "w")  # .exe без консоли
+from collections import OrderedDict
+import psutil, pyperclip, qrcode, websockets
+from cryptography.hazmat.primitives import hashes, serialization as ser
+from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from zeroconf import ServiceInfo
+from zeroconf.asyncio import AsyncZeroconf
+from camera import PhenixCamera
+
+PORT = 47800
+RELAY, RTOKEN = os.environ.get("SYNC_SERVER", "").rstrip("/"), os.environ.get("SYNC_TOKEN", "")
+b64, unb = (lambda b: base64.b64encode(b).decode()), base64.b64decode
+pub = lambda k: k.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+OLD = Path.home() / ".phonesync"; D = Path.home() / ".phenix"
+if OLD.exists() and not D.exists(): OLD.rename(D)
+D.mkdir(exist_ok=True)
+STF = D / "state.json"
+ROOT = Path.home() / "Phenix"
+INBOX, OUTBOX, SENT = ROOT / "inbox", ROOT / "outbox", ROOT / "sent"
+for p in (INBOX, OUTBOX, SENT): p.mkdir(parents=True, exist_ok=True)
+
+def save(s): STF.write_text(json.dumps(s)); os.chmod(STF, 0o600)
+if STF.exists(): ST = json.loads(STF.read_text())
+else:
+    k = ed25519.Ed25519PrivateKey.generate()
+    ST = {"sk": b64(k.private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption())),
+          "room": b64(secrets.token_bytes(16)), "peer": None, "psk": None}
+    save(ST)
+SK = ed25519.Ed25519PrivateKey.from_private_bytes(unb(ST["sk"]))
+ROOMB = unb(ST["room"])
+
+DELAY = 15
+OS = platform.system()
+logging.basicConfig(filename=D / "agent.log", level=logging.INFO, format="%(asctime)s %(message)s")
+log = logging.info
+
+# Только белый список: из сети в shell не попадает ни одной строки.
+SIMPLE = {
+    "Windows": {"lock": ["rundll32.exe", "user32.dll,LockWorkStation"], "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"]},
+    "Linux": {"lock": ["loginctl", "lock-session"], "sleep": ["systemctl", "suspend"]},
+    "Darwin": {"lock": ["pmset", "displaysleepnow"], "sleep": ["pmset", "sleepnow"]},
+}.get(OS, {})
+NOW = {  # выполняется в момент выключения (на Windows отсчёт ведёт сама система)
+    "Linux": {"shutdown": ["systemctl", "poweroff"], "restart": ["systemctl", "reboot"]},
+    "Darwin": {"shutdown": ["osascript", "-e", 'tell app "System Events" to shut down'],
+               "restart": ["osascript", "-e", 'tell app "System Events" to restart']},
+}.get(OS, {})
+
+def run(cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        return r.returncode == 0, (r.stderr or r.stdout).strip()[:200]
+    except Exception as e:
+        return False, str(e)[:200]
+
+class Power:
+    """Ставит выключение/перезагрузку с отсчётом, умеет отмену и помнит команду через перезагрузку."""
+    def __init__(s): s.timer = None; s.warn = None
+
+    def schedule(s, kind, cid, notify):
+        s.cancel(quiet=True)
+        if OS == "Windows":
+            ok, err = run(["shutdown", "/r" if kind == "restart" else "/s", "/t", str(DELAY)])
+        else:
+            ok, err = (kind in NOW), ("" if kind in NOW else "не поддерживается")
+        if not ok:
+            return False, err or "система отказала"
+        ST["pending"] = {"id": cid, "a": kind, "boot": psutil.boot_time()}; save(ST)
+        loop = asyncio.get_running_loop()
+        s.warn = loop.call_later(max(1, DELAY - 2), lambda: asyncio.ensure_future(notify("going_down")))
+        if OS != "Windows":
+            s.timer = loop.call_later(DELAY, lambda: run(NOW[kind]))
+        return True, ""
+
+    def cancel(s, quiet=False):
+        for h in (s.timer, s.warn):
+            if h: h.cancel()
+        s.timer = s.warn = None
+        had = bool(ST.get("pending")); ST["pending"] = None; save(ST)
+        if OS == "Windows" and not quiet:
+            ok, _ = run(["shutdown", "/a"]); return ok or had
+        return had or quiet
+
+POWER = Power()
+CAM = PhenixCamera()
+RECENT = OrderedDict()  # id команды -> последний ответ (телефон повторяет команду, пока не получит ответ)
+
+# ---------- транспорты ----------
+class TCP:
+    def __init__(s, r, w): s.r, s.w = r, w
+    async def send(s, b): s.w.write(struct.pack(">I", len(b)) + b); await s.w.drain()
+    async def recv(s):
+        n, = struct.unpack(">I", await s.r.readexactly(4))
+        if not 0 < n <= 1 << 20: raise ValueError("bad frame")
+        return await s.r.readexactly(n)
+
+class WS:
+    strict = False
+    def __init__(s, ws): s.ws = ws
+    async def send(s, b): await s.ws.send(b)
+    async def recv(s):
+        while True:
+            m = await s.ws.recv()
+            if isinstance(m, bytes): return m
+            if s.strict and not json.loads(m).get("phone"): raise ConnectionError("телефон отключился")
+
+# ---------- защищённая сессия ----------
+class Session:
+    def __init__(s, ch, sk, rk):
+        s.ch, s.a, s.b, s.sn, s.rn, s.lock = ch, ChaCha20Poly1305(sk), ChaCha20Poly1305(rk), 0, 0, asyncio.Lock()
+    async def send(s, kind, data):
+        async with s.lock:
+            n = s.sn; s.sn += 1  # счётчик = nonce: повтор или перестановка кадра рвут сессию
+            await s.ch.send(s.a.encrypt(n.to_bytes(12, "big"), kind + data, None))
+    async def recv(s):
+        c = await s.ch.recv(); n = s.rn; s.rn += 1
+        p = s.b.decrypt(n.to_bytes(12, "big"), c, None)
+        return p[:1], p[1:]
+
+async def handshake(ch, wait=10):
+    m = await asyncio.wait_for(ch.recv(), wait)
+    if m[:1] != b"H" or len(m) < 129: raise ValueError("bad hello")
+    ep, sp, sig, mac = m[1:33], m[33:65], m[65:129], m[129:161]
+    if ST["peer"]:
+        if not hmac.compare_digest(sp, unb(ST["peer"])): raise PermissionError("чужое устройство")
+    elif not ST["psk"] or not hmac.compare_digest(mac, hmac.new(unb(ST["psk"]), sp + ep, "sha256").digest()):
+        raise PermissionError("не пройдено сопряжение")
+    ed25519.Ed25519PublicKey.from_public_bytes(sp).verify(sig, b"phenix1P" + ep + ROOMB)
+    if not ST["peer"]: ST["peer"], ST["psk"] = b64(sp), None; save(ST)  # код одноразовый
+    e = x25519.X25519PrivateKey.generate(); myep = pub(e)
+    await ch.send(b"H" + myep + pub(SK) + SK.sign(b"phenix1C" + myep + ROOMB))
+    shared = e.exchange(x25519.X25519PublicKey.from_public_bytes(ep))
+    okm = HKDF(hashes.SHA256(), 64, hashlib.sha256(ep + myep).digest(), b"phenix1").derive(shared)
+    ch.strict = True
+    return Session(ch, okm[32:], okm[:32])
+
+# ---------- работа с телефоном ----------
+def unique(folder, name):
+    name = Path(name).name or "file"; p = folder / name; i = 1
+    while p.exists(): p = folder / f"{Path(name).stem} ({i}){Path(name).suffix}"; i += 1
+    return p
+
+def status():
+    b = psutil.sensors_battery()
+    return {"t": "status", "cpu": psutil.cpu_percent(), "ram": psutil.virtual_memory().percent,
+            "bat": b and round(b.percent), "host": platform.node()}
+
+J = lambda o: json.dumps(o).encode()
+
+async def command(sess, m):
+    cid, a = str(m.get("id", ""))[:40], m.get("a")
+    reply = lambda stage, **kw: sess.send(b"J", J({"t": "ack", "id": cid, "a": a, "stage": stage, **kw}))
+    if cid in RECENT:  # повтор той же команды: не выполняем второй раз, только напоминаем ответ
+        await sess.send(b"J", RECENT[cid]); return
+    await reply("accepted")
+    if a in ("shutdown", "restart"):
+        ok, err = POWER.schedule(a, cid, lambda st: reply(st))
+        msg = {"t": "ack", "id": cid, "a": a, "stage": "scheduled" if ok else "failed", "in": DELAY, "err": err}
+    elif a == "cancel":
+        ok = POWER.cancel()
+        msg = {"t": "ack", "id": cid, "a": a, "stage": "done" if ok else "failed", "err": "" if ok else "нечего отменять"}
+    elif a in SIMPLE:
+        ok, err = run(SIMPLE[a])
+        msg = {"t": "ack", "id": cid, "a": a, "stage": "done" if ok else "failed", "err": err}
+    else:
+        msg = {"t": "ack", "id": cid, "a": a, "stage": "failed", "err": "неизвестная команда"}
+    log(f"cmd {a} {cid}: {msg['stage']} {msg.get('err', '')}")
+    RECENT[cid] = J(msg)
+    while len(RECENT) > 50: RECENT.popitem(last=False)
+    await sess.send(b"J", RECENT[cid])
+
+async def serve(sess):
+    last = {"clip": pyperclip.paste()}
+    await sess.send(b"J", J({"t": "hello", "host": platform.node(), "boot": psutil.boot_time()}))
+    p = ST.get("pending")
+    if p and psutil.boot_time() > p["boot"] + 1:  # мы уже после перезагрузки: сообщаем, что команда выполнена
+        await sess.send(b"J", J({"t": "ack", "id": p["id"], "a": p["a"], "stage": "done"}))
+
+    async def listen():
+        f = None
+        while True:
+            k, d = await asyncio.wait_for(sess.recv(), 30)
+            if k == b"B":
+                if f: f.write(d)
+                continue
+            if k == b"V":  # кадр камеры телефона (JPEG)
+                try: await asyncio.to_thread(CAM.frame, d)
+                except Exception as e: log(f"cam frame: {e}")
+                continue
+            m = json.loads(d); t = m.get("t")
+            if t == "ping":
+                continue
+            if t == "seen":  # телефон увидел «перезагрузка завершена»
+                if (ST.get("pending") or {}).get("id") == m.get("id"): ST["pending"] = None; save(ST)
+                continue
+            if t == "cmd":
+                await command(sess, m)
+                continue
+            if t == "cam_start":
+                try: CAM.start(m.get("w", 1280), m.get("h", 720)); await sess.send(b"J", J({"t": "cam", "on": True, "name": "Phenix Camera"}))
+                except Exception as e: await sess.send(b"J", J({"t": "cam", "on": False, "err": str(e)}))
+                continue
+            if t == "cam_stop":
+                CAM.stop(); await sess.send(b"J", J({"t": "cam", "on": False}))
+                continue
+            elif t == "clip": last["clip"] = str(m["text"])[:20000]; pyperclip.copy(last["clip"])
+            elif t == "file_start": f = open(unique(INBOX, m["name"]), "wb")
+            elif t == "file_end" and f: f.close(); f = None
+
+    async def push():
+        n = 0
+        while True:
+            if n % 5 == 0: await sess.send(b"J", J(status()))
+            cur = pyperclip.paste()
+            if cur and cur != last["clip"]: last["clip"] = cur; await sess.send(b"J", J({"t": "clip", "text": cur[:20000]}))
+            for p in OUTBOX.iterdir():
+                if p.is_file() and time.time() - p.stat().st_mtime > 2:
+                    await sess.send(b"J", J({"t": "file_start", "name": p.name, "size": p.stat().st_size}))
+                    with open(p, "rb") as fh:
+                        while c := fh.read(49152): await sess.send(b"B", c)
+                    await sess.send(b"J", J({"t": "file_end"})); p.rename(unique(SENT, p.name))
+            n += 1; await asyncio.sleep(1)
+
+    ts = [asyncio.create_task(x) for x in (listen(), push())]
+    done, pend = await asyncio.wait(ts, return_when=asyncio.FIRST_COMPLETED)
+    for t in pend: t.cancel()
+    CAM.stop()  # телефон отключился — камера пропадает, а не висит с последним кадром
+    for t in done: t.result()
+
+async def lan(r, w):
+    try: await serve(await handshake(TCP(r, w)))
+    except Exception as e: print("LAN:", type(e).__name__); await asyncio.sleep(1)  # пауза против перебора
+    finally: w.close()
+
+async def relay():
+    pause = 1
+    while True:
+        try:
+            async with websockets.connect(f"{RELAY}/ws?role=pc&token={RTOKEN}", ping_interval=15, ping_timeout=15, max_size=2**21) as ws:
+                pause = 1  # связь с реле есть — сбрасываем паузу
+                ch = WS(ws); await serve(await handshake(ch, None))
+        except Exception as e: log(f"relay: {type(e).__name__}")
+        await asyncio.sleep(pause + random.random()); pause = min(30, pause * 2)
+
+def pair():
+    ST["psk"], ST["peer"] = b64(secrets.token_bytes(16)), None; save(ST)
+    d = json.dumps({"v": 1, "pc": b64(pub(SK)), "room": ST["room"], "psk": ST["psk"], "relay": RELAY, "rt": RTOKEN}, separators=(",", ":"))
+    q = qrcode.QRCode(border=2, box_size=10); q.add_data(d); q.make()
+    q.print_ascii(invert=True)
+    png = D / "pair-qr.png"; q.make_image().save(png)   # у .exe нет консоли — открываем QR картинкой
+    if OS == "Windows": os.startfile(png)
+    elif OS == "Darwin": subprocess.Popen(["open", str(png)])
+    else: subprocess.Popen(["xdg-open", str(png)])
+    print("Отсканируйте QR в приложении Phenix. Код одноразовый.")
+
+SVC = "_phenix._tcp.local."
+
+def local_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); return s.getsockname()[0]
+    except OSError:
+        return None
+
+async def announce():
+    zc, info, ip = AsyncZeroconf(), None, None
+    while True:
+        cur = local_ip()
+        if cur != ip:
+            if info: await zc.async_unregister_service(info)
+            info = None
+            if cur:
+                info = ServiceInfo(SVC, f"Phenix-{ROOMB[:2].hex()}.{SVC}", addresses=[socket.inet_aton(cur)], port=PORT)
+                await zc.async_register_service(info)
+            ip = cur; log(f"lan ip {ip}")
+        await asyncio.sleep(10)
+
+async def main():
+    while True:  # сеть после перезагрузки может появиться не сразу — ждём, а не падаем
+        try: srv = await asyncio.start_server(lan, "0.0.0.0", PORT); break
+        except OSError as e: log(f"port busy: {e}"); await asyncio.sleep(5)
+    await asyncio.gather(srv.serve_forever(), announce(), *([relay()] if RELAY else []))
+
+def autostart(on):
+    exe = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(Path(__file__).resolve())]
+    if OS == "Windows":
+        if getattr(sys, "frozen", False): tr = f'"{exe[0]}"'
+        else: tr = '"' + str(Path(sys.executable).with_name("pythonw.exe")) + f'" "{exe[1]}"'
+        cmd = ["schtasks", "/Create", "/TN", "Phenix", "/SC", "ONLOGON", "/RL", "LIMITED", "/F", "/TR", tr] if on else ["schtasks", "/Delete", "/TN", "Phenix", "/F"]
+        print(run(cmd))
+    elif OS == "Linux":
+        unit = Path.home() / ".config/systemd/user/phenix.service"
+        if on:
+            unit.parent.mkdir(parents=True, exist_ok=True)
+            unit.write_text("[Unit]\nDescription=Phenix\nAfter=network-online.target\n\n[Service]\nExecStart="
+                            + " ".join(exe) + "\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n")
+            print(run(["systemctl", "--user", "daemon-reload"]), run(["systemctl", "--user", "enable", "--now", "phenix"]))
+        else:
+            print(run(["systemctl", "--user", "disable", "--now", "phenix"])); unit.unlink(missing_ok=True)
+    elif OS == "Darwin":
+        pl = Path.home() / "Library/LaunchAgents/app.phenix.agent.plist"
+        if on:
+            args = "".join(f"<string>{a}</string>" for a in exe)
+            pl.write_text('<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>app.phenix.agent</string>'
+                          f'<key>ProgramArguments</key><array>{args}</array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>')
+            print(run(["launchctl", "load", "-w", str(pl)]))
+        else:
+            print(run(["launchctl", "unload", "-w", str(pl)])); pl.unlink(missing_ok=True)
+
+if "--install" in sys.argv: autostart(True); sys.exit()
+if "--uninstall" in sys.argv: autostart(False); sys.exit()
+if "--pair" in sys.argv: pair()
+asyncio.run(main())
