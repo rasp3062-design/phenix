@@ -73,7 +73,6 @@ jobs:
 
   release:
     name: Выложить в Releases
-    if: github.ref_type == 'tag'
     needs: [windows, android]
     runs-on: ubuntu-latest
     steps:
@@ -81,6 +80,12 @@ jobs:
         with: { merge-multiple: true }
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          name: Phenix ${{ github.ref_type == 'tag' && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            **Phenix-Setup.exe** — установщик для Windows (камера Phenix Camera, по желанию драйвер микрофона через интернет).
+            **Phenix.apk** — приложение для телефона: откройте файл на телефоне и нажмите «Установить».
           files: |
             Phenix-Setup.exe
             Phenix.apk
