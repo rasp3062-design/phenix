@@ -1,155 +1,160 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Главный экран Phenix. Цвета и скругления задаёт код (MainActivity.applyTheme) по меткам android:tag:
+     title — основной текст, sub — второстепенный, label — подпись раздела, metric — плашка-показатель,
+     primary — главная кнопка цвета акцента, danger — опасная кнопка, field — поле ввода. -->
 <androidx.coordinatorlayout.widget.CoordinatorLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="#000000">
+
+    <ScrollView android:id="@+id/scroll"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:paddingTop="64dp" android:paddingStart="16dp" android:paddingEnd="16dp"
+        android:paddingBottom="28dp" android:clipToPadding="false">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <!-- ДО ПОДКЛЮЧЕНИЯ: только подключение и оформление -->
+            <LinearLayout android:id="@+id/setupArea" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical">
+                <TextView android:id="@+id/setupTitle" android:tag="title" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:text="Подключите компьютер"
+                    android:textSize="28sp" android:textStyle="bold" android:paddingStart="4dp"/>
+                <TextView android:id="@+id/setupSub" android:tag="sub" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:textSize="15sp" android:paddingStart="4dp"
+                    android:paddingTop="6dp" android:paddingBottom="16dp"
+                    android:text="Установите Phenix на компьютер и отсканируйте QR-код. Управление появится после подключения."/>
+                <com.google.android.material.button.MaterialButton android:id="@+id/btnPair" android:tag="primary"
+                    style="@style/CmdButton" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="Сканировать QR-код"/>
+                <TextView android:tag="label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Оформление" android:textSize="13sp" android:paddingStart="4dp"
+                    android:paddingTop="24dp" android:paddingBottom="8dp"/>
+            </LinearLayout>
+
+            <!-- ПОСЛЕ ПОДКЛЮЧЕНИЯ -->
+            <LinearLayout android:id="@+id/connectedArea" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+
+                <com.google.android.material.card.MaterialCardView android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginBottom="12dp"
+                    app:cardElevation="0dp" app:strokeWidth="1dp">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="vertical" android:padding="18dp">
+                        <TextView android:id="@+id/pcName" android:tag="title" android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" android:text="Компьютер"
+                            android:textSize="20sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/pcStatus" android:tag="sub" android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" android:text="В сети"
+                            android:textSize="13sp" android:layout_marginBottom="12dp"/>
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+                            <LinearLayout android:tag="metric" android:layout_width="0dp" android:layout_weight="1"
+                                android:layout_height="wrap_content" android:orientation="vertical"
+                                android:padding="12dp" android:layout_marginEnd="6dp">
+                                <TextView android:tag="sub" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Процессор" android:textSize="12sp"/>
+                                <TextView android:id="@+id/statCpu" android:tag="title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textSize="20sp" android:textStyle="bold"/>
+                            </LinearLayout>
+                            <LinearLayout android:tag="metric" android:layout_width="0dp" android:layout_weight="1"
+                                android:layout_height="wrap_content" android:orientation="vertical"
+                                android:padding="12dp" android:layout_marginEnd="6dp">
+                                <TextView android:tag="sub" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Память" android:textSize="12sp"/>
+                                <TextView android:id="@+id/statRam" android:tag="title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textSize="20sp" android:textStyle="bold"/>
+                            </LinearLayout>
+                            <LinearLayout android:tag="metric" android:layout_width="0dp" android:layout_weight="1"
+                                android:layout_height="wrap_content" android:orientation="vertical" android:padding="12dp">
+                                <TextView android:tag="sub" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Заряд" android:textSize="12sp"/>
+                                <TextView android:id="@+id/statBat" android:tag="title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textSize="20sp" android:textStyle="bold"/>
+                            </LinearLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <TextView android:tag="label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Управление" android:textSize="13sp" android:paddingStart="4dp" android:paddingBottom="6dp"/>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                    <com.google.android.material.button.MaterialButton android:id="@+id/btnLock" style="@style/CmdButton"
+                        android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Заблокировать"/>
+                    <com.google.android.material.button.MaterialButton android:id="@+id/btnSleep" style="@style/CmdButton"
+                        android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Сон"/>
+                </LinearLayout>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                    <com.google.android.material.button.MaterialButton android:id="@+id/btnRestart" android:tag="danger" style="@style/CmdButton"
+                        android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Перезагрузить"/>
+                    <com.google.android.material.button.MaterialButton android:id="@+id/btnShutdown" android:tag="danger" style="@style/CmdButton"
+                        android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Выключить"/>
+                </LinearLayout>
+                <com.google.android.material.button.MaterialButton android:id="@+id/btnCancel" style="@style/CmdButton"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Отменить выключение"/>
+                <TextView android:tag="sub" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Перезагрузка и выключение — удерживайте кнопку" android:textSize="12sp"
+                    android:paddingStart="4dp" android:paddingBottom="14dp"/>
+
+                <TextView android:tag="label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Файлы" android:textSize="13sp" android:paddingStart="4dp" android:paddingBottom="6dp"/>
+                <com.google.android.material.card.MaterialCardView android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginBottom="14dp" app:cardElevation="0dp" app:strokeWidth="1dp">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="vertical" android:padding="14dp">
+                        <com.google.android.material.button.MaterialButton android:id="@+id/btnSendFile" android:tag="primary" style="@style/CmdButton"
+                            android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Отправить файл на ПК"/>
+                        <TextView android:tag="sub" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="Пришло с ПК" android:textSize="13sp" android:paddingTop="10dp"/>
+                        <LinearLayout android:id="@+id/filesList" android:layout_width="match_parent"
+                            android:layout_height="wrap_content" android:orientation="vertical"/>
+                        <TextView android:id="@+id/filesEmpty" android:tag="sub" android:layout_width="wrap_content"
+                            android:layout_height="wrap_content" android:text="Положите файл в папку Phenix/outbox на ПК"
+                            android:textSize="13sp" android:paddingTop="4dp"/>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <TextView android:tag="label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Буфер обмена" android:textSize="13sp" android:paddingStart="4dp" android:paddingBottom="6dp"/>
+                <com.google.android.material.card.MaterialCardView android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginBottom="14dp" app:cardElevation="0dp" app:strokeWidth="1dp">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="vertical" android:padding="14dp">
+                        <EditText android:id="@+id/clipText" android:tag="field" android:layout_width="match_parent"
+                            android:layout_height="wrap_content" android:minHeight="72dp" android:gravity="top"
+                            android:padding="12dp" android:textSize="15sp"
+                            android:hint="Текст синхронизируется в обе стороны" android:inputType="textMultiLine"/>
+                        <com.google.android.material.button.MaterialButton android:id="@+id/btnClipSend" style="@style/CmdButton"
+                            android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Отправить на ПК"/>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.button.MaterialButton android:id="@+id/btnRepair" style="@style/CmdButton"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Подключить другой компьютер"/>
+                <TextView android:tag="label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Оформление" android:textSize="13sp" android:paddingStart="4dp"
+                    android:paddingTop="18dp" android:paddingBottom="8dp"/>
+            </LinearLayout>
+
+            <!-- Оформление: всегда доступно. Кнопки создаёт код -->
+            <com.google.android.material.card.MaterialCardView android:layout_width="match_parent"
+                android:layout_height="wrap_content" app:cardElevation="0dp" app:strokeWidth="1dp">
+                <LinearLayout android:id="@+id/designBox" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:orientation="vertical" android:padding="14dp"/>
+            </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
+    </ScrollView>
 
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/island"
         android:layout_width="140dp" android:layout_height="38dp"
-        android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="12dp"
-        app:cardCornerRadius="24dp" app:cardBackgroundColor="#0E0E12"
+        android:layout_gravity="top|center_horizontal" android:layout_marginTop="12dp"
+        app:cardCornerRadius="19dp" app:cardBackgroundColor="#000000"
         app:strokeColor="#26262D" app:strokeWidth="1dp" app:cardElevation="8dp">
         <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
             android:orientation="horizontal" android:gravity="center"
             android:paddingStart="14dp" android:paddingEnd="14dp">
-            <View android:id="@+id/islandDot" android:layout_width="10dp" android:layout_height="10dp"
+            <View android:id="@+id/islandDot" android:layout_width="9dp" android:layout_height="9dp"
                 android:layout_marginEnd="8dp" android:background="@drawable/dot_offline"/>
             <TextView android:id="@+id/islandText" android:layout_width="wrap_content"
                 android:layout_height="wrap_content" android:text="ПК не в сети"
-                android:textColor="#8D8D99" android:textSize="13sp" android:maxLines="1"/>
+                android:textColor="#A3A3AA" android:textSize="13sp" android:maxLines="1" android:ellipsize="end"/>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
-
-    <ScrollView android:layout_width="match_parent" android:layout_height="match_parent"
-        android:layout_marginTop="62dp" android:paddingStart="16dp" android:paddingEnd="16dp"
-        android:paddingBottom="32dp" android:clipToPadding="false">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <com.google.android.material.card.MaterialCardView android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:layout_marginBottom="12dp"
-                app:cardCornerRadius="28dp" app:cardBackgroundColor="#121216"
-                app:strokeColor="#26262D" app:strokeWidth="1dp">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:padding="18dp">
-                    <TextView android:id="@+id/pcName" android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" android:text="Компьютер"
-                        android:textColor="#F3F3F7" android:textSize="20sp" android:textStyle="bold"/>
-                    <TextView android:id="@+id/pcStatus" android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" android:text="Ожидаю подключения…"
-                        android:textColor="#8D8D99" android:textSize="13sp" android:layout_marginBottom="12dp"/>
-                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-                        <LinearLayout android:layout_width="0dp" android:layout_weight="1"
-                            android:layout_height="wrap_content" android:orientation="vertical"
-                            android:background="@drawable/bg_metric" android:padding="12dp" android:layout_marginEnd="5dp">
-                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                                android:text="CPU" android:textColor="#8D8D99" android:textSize="12sp"/>
-                            <TextView android:id="@+id/statCpu" android:layout_width="wrap_content"
-                                android:layout_height="wrap_content" android:text="—"
-                                android:textColor="#F3F3F7" android:textSize="20sp" android:textStyle="bold"/>
-                        </LinearLayout>
-                        <LinearLayout android:layout_width="0dp" android:layout_weight="1"
-                            android:layout_height="wrap_content" android:orientation="vertical"
-                            android:background="@drawable/bg_metric" android:padding="12dp" android:layout_marginEnd="5dp">
-                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                                android:text="RAM" android:textColor="#8D8D99" android:textSize="12sp"/>
-                            <TextView android:id="@+id/statRam" android:layout_width="wrap_content"
-                                android:layout_height="wrap_content" android:text="—"
-                                android:textColor="#F3F3F7" android:textSize="20sp" android:textStyle="bold"/>
-                        </LinearLayout>
-                        <LinearLayout android:layout_width="0dp" android:layout_weight="1"
-                            android:layout_height="wrap_content" android:orientation="vertical"
-                            android:background="@drawable/bg_metric" android:padding="12dp">
-                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                                android:text="Заряд" android:textColor="#8D8D99" android:textSize="12sp"/>
-                            <TextView android:id="@+id/statBat" android:layout_width="wrap_content"
-                                android:layout_height="wrap_content" android:text="—"
-                                android:textColor="#F3F3F7" android:textSize="20sp" android:textStyle="bold"/>
-                        </LinearLayout>
-                    </LinearLayout>
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="Управление" android:textColor="#8D8D99" android:textSize="13sp"
-                android:paddingStart="4dp" android:layout_marginBottom="8dp"/>
-
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="horizontal" android:layout_marginBottom="6dp">
-                <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnLock"
-                    style="@style/CmdButton" android:layout_width="0dp" android:layout_weight="1"
-                    android:text="Заблокировать"/>
-                <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnSleep"
-                    style="@style/CmdButton" android:layout_width="0dp" android:layout_weight="1"
-                    android:text="Спящий режим"/>
-            </LinearLayout>
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="horizontal" android:layout_marginBottom="6dp">
-                <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnRestart"
-                    style="@style/CmdButtonDanger" android:layout_width="0dp" android:layout_weight="1"
-                    android:text="Перезагрузить"/>
-                <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnShutdown"
-                    style="@style/CmdButtonDanger" android:layout_width="0dp" android:layout_weight="1"
-                    android:text="Выключить"/>
-            </LinearLayout>
-            <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnCancel"
-                style="@style/CmdButton" android:layout_width="match_parent"
-                android:text="Отменить выключение" android:layout_marginBottom="16dp"/>
-
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="Файлы" android:textColor="#8D8D99" android:textSize="13sp"
-                android:paddingStart="4dp" android:layout_marginBottom="8dp"/>
-
-            <com.google.android.material.card.MaterialCardView android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:layout_marginBottom="12dp"
-                app:cardCornerRadius="28dp" app:cardBackgroundColor="#121216"
-                app:strokeColor="#26262D" app:strokeWidth="1dp">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:padding="18dp">
-                    <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnSendFile"
-                        style="@style/CmdButton" android:layout_width="match_parent"
-                        android:text="Отправить файл на ПК"/>
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                        android:text="Пришло с ПК" android:textColor="#8D8D99" android:textSize="13sp"
-                        android:layout_marginTop="12dp"/>
-                    <LinearLayout android:id="@+id/filesList" android:layout_width="match_parent"
-                        android:layout_height="wrap_content" android:orientation="vertical"/>
-                    <TextView android:id="@+id/filesEmpty" android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" android:text="Положите файл в PhoneSync/outbox на ПК"
-                        android:textColor="#8D8D99" android:textSize="13sp" android:layout_marginTop="4dp"/>
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="Буфер обмена" android:textColor="#8D8D99" android:textSize="13sp"
-                android:paddingStart="4dp" android:layout_marginBottom="8dp"/>
-
-            <com.google.android.material.card.MaterialCardView android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:layout_marginBottom="12dp"
-                app:cardCornerRadius="28dp" app:cardBackgroundColor="#121216"
-                app:strokeColor="#26262D" app:strokeWidth="1dp">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:padding="18dp">
-                    <EditText android:id="@+id/clipText" android:layout_width="match_parent"
-                        android:layout_height="wrap_content" android:minHeight="80dp" android:gravity="top"
-                        android:background="@drawable/bg_metric" android:padding="12dp"
-                        android:textColor="#F3F3F7" android:textColorHint="#8D8D99"
-                        android:hint="Текст синхронизируется в обе стороны"
-                        android:inputType="textMultiLine" android:layout_marginBottom="10dp"/>
-                    <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnClipSend"
-                        style="@style/CmdButton" android:layout_width="match_parent"
-                        android:text="Отправить на ПК"/>
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <com.google.android.material.button.MaterialButton android:layout_height="wrap_content" android:id="@+id/btnPair"
-                style="@style/CmdButton" android:layout_width="match_parent"
-                android:text="Сопряжение (сканировать QR)" android:layout_marginBottom="8dp"/>
-
-        </LinearLayout>
-    </ScrollView>
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

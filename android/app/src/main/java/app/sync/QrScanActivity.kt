@@ -20,6 +20,7 @@ import org.json.JSONObject
  * Если камера недоступна — можно вставить текст QR-кода вручную.
  */
 class QrScanActivity : AppCompatActivity() {
+    override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(Screen.fit(base))
 
     private val scanner = registerForActivityResult(ScanContract()) { result ->
         val text = result.contents

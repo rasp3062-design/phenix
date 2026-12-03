@@ -37,6 +37,7 @@ class SyncService : Service() {
 
         class Cmd(val id: String, val a: String, var sentAt: Long = 0, var tries: Int = 0)
 
+        fun isOnline() = online
         fun start(ctx: Context) { ctx.startForegroundService(Intent(ctx, SyncService::class.java)) }
         fun send(data: ByteArray) { queue.offer(data) }
 
