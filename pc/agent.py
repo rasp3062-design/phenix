@@ -21,7 +21,13 @@ from zeroconf.asyncio import AsyncZeroconf
 from camera import PhenixCamera
 
 PORT = 47800
-RELAY, RTOKEN = os.environ.get("SYNC_SERVER", "").rstrip("/"), os.environ.get("SYNC_TOKEN", "")
+# Сервер для связи через интернет. Порядок: переменная SYNC_SERVER → ~/.phenix/config.json → встроенный адрес.
+DEFAULT_RELAY = ""   # сюда впишем адрес после размещения server/ на хостинге, например "wss://phenix-relay.onrender.com"
+def _cfg():
+    try: return json.loads((Path.home() / ".phenix" / "config.json").read_text())
+    except Exception: return {}
+RELAY = (os.environ.get("SYNC_SERVER") or _cfg().get("relay") or DEFAULT_RELAY).rstrip("/")
+RTOKEN = os.environ.get("SYNC_TOKEN") or _cfg().get("relay_token", "")
 b64, unb = (lambda b: base64.b64encode(b).decode()), base64.b64decode
 pub = lambda k: k.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
 OLD = Path.home() / ".phonesync"; D = Path.home() / ".phenix"
@@ -260,7 +266,7 @@ async def relay():
     pause = 1
     while True:
         try:
-            async with websockets.connect(f"{RELAY}/ws?role=pc&token={RTOKEN}", ping_interval=15, ping_timeout=15, max_size=2**21) as ws:
+            async with websockets.connect(f"{RELAY}/ws?role=pc&room={hashlib.sha256(ROOMB).hexdigest()}&token={RTOKEN}", ping_interval=15, ping_timeout=15, max_size=2**21) as ws:
                 pause = 1  # связь с реле есть — сбрасываем паузу
                 ch = WS(ws); await serve(await handshake(ch, None))
         except Exception as e: log(f"relay: {type(e).__name__}")

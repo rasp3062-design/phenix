@@ -12,6 +12,16 @@ permissions:
   contents: write
 
 jobs:
+  relay:
+    name: Проверка сервера
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm install --omit=dev && node test.js
+        working-directory: server
+
   windows:
     name: Установщик для Windows
     runs-on: windows-latest
@@ -64,8 +74,6 @@ jobs:
         working-directory: android
         env:
           PHENIX_KS_PASS: ${{ secrets.PHENIX_KS_PASS }}
-          PHENIX_KEY_ALIAS: ${{ secrets.PHENIX_KEY_ALIAS }}
-          PHENIX_KEY_PASS: ${{ secrets.PHENIX_KEY_PASS }}
         run: |
           gradle assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk ../Phenix.apk

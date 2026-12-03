@@ -17,7 +17,7 @@ android {
     signingConfigs {
         release {
             def ks = System.getenv("PHENIX_KEYSTORE")
-            if (ks) { storeFile file(ks); storePassword System.getenv("PHENIX_KS_PASS"); keyAlias System.getenv("PHENIX_KEY_ALIAS"); keyPassword System.getenv("PHENIX_KEY_PASS") }
+            if (ks) { storeFile file(ks); storePassword System.getenv("PHENIX_KS_PASS"); keyAlias(System.getenv("PHENIX_KEY_ALIAS") ?: "phenix"); keyPassword(System.getenv("PHENIX_KEY_PASS") ?: System.getenv("PHENIX_KS_PASS")) }
         }
     }
     buildTypes {

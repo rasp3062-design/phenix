@@ -105,9 +105,11 @@ fun findPc(ctx: Context, room: ByteArray, ms: Long = 2500): Pair<String, Int>? {
 /** Сначала локальная сеть, при неудаче — реле. Вызывать не из главного потока. */
 fun connect(ctx: Context, id: Identity, p: Pairing): Session {
     runCatching { findPc(ctx, p.room)?.let { (h, port) -> val w = TcpWire(h, port); return handshake(id, p, w) } }
+    if (p.relay.isBlank()) throw IOException("компьютер не найден в сети Wi‑Fi")   // сервер для связи издалека не задан
     var last: Throwable? = null
     repeat(3) {
-        val w = WsWire("${p.relay}/ws?role=phone&token=${p.relayToken}")
+        val room = sha256(p.room).joinToString("") { "%02x".format(it) }   // сервер видит только хеш комнаты
+        val w = WsWire("${p.relay}/ws?role=phone&room=$room&token=${p.relayToken}")
         runCatching { return handshake(id, p, w) }.onFailure { last = it; w.close(); Thread.sleep(1500) }
     }
     throw IOException("нет связи ни по сети, ни через реле", last)

@@ -14,3 +14,12 @@ cd server && npm i && TOKEN="длинный-секрет" node server.js   # з�
 
 ## Android
 android/SecureLink.kt — ядро: connect(ctx, identity, pairing) -> Session; session.send('J', json) / recv().
+
+## Связь через интернет (сервер с комнатами)
+У каждой пары «телефон + компьютер» своя комната; сервер видит только хеш комнаты и шифротекст.
+Разместить на render.com: New → Blueprint → репозиторий phenix (файл `render.yaml`).
+Потом впишите адрес вида `wss://phenix-relay.onrender.com` в `DEFAULT_RELAY` в `pc/agent.py` и пересоберите.
+
+## Ключ подписи Android
+Секреты репозитория (Settings → Secrets and variables → Actions):
+`PHENIX_KEYSTORE_B64` — ключ в base64, `PHENIX_KS_PASS` — пароль. Без них APK подписывается временным ключом.

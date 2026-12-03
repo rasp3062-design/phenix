@@ -1,0 +1,10 @@
+# Сервер Phenix для связи через интернет. На render.com: New → Blueprint → выбрать этот репозиторий.
+services:
+  - type: web
+    name: phenix-relay
+    runtime: node
+    rootDir: server
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /health
+    plan: free
