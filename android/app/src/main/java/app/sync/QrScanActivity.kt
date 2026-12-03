@@ -16,10 +16,10 @@ class QrScanActivity : AppCompatActivity() {
         val root = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL; setPadding(48, 80, 48, 48)
         }
-        val hint = TextView(this).apply { text = "Нажмите «Сканировать» в камере или вставьте JSON из QR вручную:" }
+        val hintView = TextView(this).apply { text = "Нажмите «Сканировать» в камере или вставьте JSON из QR вручную:" }
         val et = EditText(this).apply { hint = "{ \"v\":1, \"pc\":\"...\", ... }"; minHeight = 160 }
         val btn = Button(this).apply { text = "Подтвердить" }
-        root.addView(hint); root.addView(et); root.addView(btn)
+        root.addView(hintView); root.addView(et); root.addView(btn)
         setContentView(root)
         btn.setOnClickListener {
             val json = et.text.toString().trim()
