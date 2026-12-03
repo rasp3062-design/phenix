@@ -23,6 +23,7 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExe}
+SetupIconFile=..\assets\phenix.ico
 CloseApplications=yes
 
 [Languages]
@@ -48,7 +49,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\{#AppExe}"; Parameters: "--install"; Flags: runhidden waituntilterminated runasoriginaluser; Tasks: autostart
-Filename: "{app}\{#AppExe}"; Parameters: "--pair"; Description: "Подключить телефон сейчас (откроется QR-код)"; Flags: postinstall nowait runasoriginaluser
+Filename: "{app}\{#AppExe}"; Parameters: "--pair"; Description: "Запустить Phenix и подключить телефон (откроется QR-код)"; Flags: postinstall nowait runasoriginaluser
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "PhenixKill"

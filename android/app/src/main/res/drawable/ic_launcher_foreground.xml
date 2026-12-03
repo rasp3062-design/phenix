@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Иконка Phenix: зелёное пламя (тот же контур, что в assets/make_icon.py) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.86" android:scaleY="0.86" android:pivotX="54" android:pivotY="54">
+        <path android:fillColor="#2BD96B" android:fillType="evenOdd"
+            android:pathData="M54,20 C66,34 78,45 78,61 C78,75 67,86 54,86 C41,86 30,75 30,61 C30,51 36,44 41,37 C42,46 46,51 51,52 C48,41 49,30 54,20 Z M54,57 C61,63 63,68 63,72 C63,78 59,82 54,82 C49,82 45,78 45,72 C45,68 47,63 54,57 Z"/>
+    </group>
+</vector>

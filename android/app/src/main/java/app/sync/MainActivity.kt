@@ -75,12 +75,15 @@ class MainActivity : AppCompatActivity() {
 
         // Если уже есть сохранённые настройки — стартуем сразу
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        if (prefs.contains("pairing")) SyncService.start(this)
+        if (prefs.contains("pairing")) runCatching { SyncService.start(this) }
 
         setupReceiver()
-        val pm = getSystemService(PowerManager::class.java)
-        if (!pm.isIgnoringBatteryOptimizations(packageName))
-            startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        // HyperOS иногда не умеет открыть этот экран — тогда просто пропускаем, а не падаем
+        runCatching {
+            val pm = getSystemService(PowerManager::class.java)
+            if (!pm.isIgnoringBatteryOptimizations(packageName))
+                startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }
     }
 
     private fun setupReceiver() {

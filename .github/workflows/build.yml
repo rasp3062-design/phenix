@@ -26,6 +26,7 @@ jobs:
       - name: Phenix-PC.exe
         run: >
           pyinstaller pc/agent.py --onefile --noconsole --name Phenix-PC --distpath dist
+          --icon assets/phenix.ico --add-data "assets/phenix.ico;." --hidden-import pystray._win32
           --hidden-import zeroconf._utils.ipaddress --hidden-import zeroconf._handlers.answers
           --collect-submodules zeroconf --collect-submodules cryptography
       - uses: microsoft/setup-msbuild@v2

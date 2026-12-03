@@ -8,7 +8,7 @@
 Реле видит только шифротекст. Локально и через реле действует один и тот же протокол."""
 import asyncio, base64, hashlib, hmac, json, os, platform, secrets, socket, struct, subprocess, sys, time
 from pathlib import Path
-import logging, random
+import ctypes, logging, random
 if sys.stdout is None: sys.stdout = sys.stderr = open(os.devnull, "w")  # .exe без консоли
 from collections import OrderedDict
 import psutil, pyperclip, qrcode, websockets
@@ -131,6 +131,7 @@ class Session:
         return p[:1], p[1:]
 
 async def handshake(ch, wait=10):
+    ST.update(json.loads(STF.read_text()))  # код сопряжения мог создать другой запуск Phenix
     m = await asyncio.wait_for(ch.recv(), wait)
     if m[:1] != b"H" or len(m) < 129: raise ValueError("bad hello")
     ep, sp, sig, mac = m[1:33], m[33:65], m[65:129], m[129:161]
@@ -182,7 +183,17 @@ async def command(sess, m):
     while len(RECENT) > 50: RECENT.popitem(last=False)
     await sess.send(b"J", RECENT[cid])
 
+LINKS = 0  # сколько телефонов на связи (для значка в трее)
+
 async def serve(sess):
+    global LINKS
+    LINKS += 1
+    try:
+        await _serve(sess)
+    finally:
+        LINKS -= 1
+
+async def _serve(sess):
     last = {"clip": pyperclip.paste()}
     await sess.send(b"J", J({"t": "hello", "host": platform.node(), "boot": psutil.boot_time()}))
     p = ST.get("pending")
@@ -319,7 +330,50 @@ def autostart(on):
         else:
             print(run(["launchctl", "unload", "-w", str(pl)])); pl.unlink(missing_ok=True)
 
+def resource(name):
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent / "assets"))
+    return base / name
+
+def message(text):
+    if OS == "Windows": ctypes.windll.user32.MessageBoxW(0, text, "Phenix", 0x40)
+    else: print(text)
+
+def single_instance():
+    """Один Phenix на компьютере: второй запуск только показывает QR или сообщение."""
+    lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        lock.bind(("127.0.0.1", PORT + 1)); lock.listen(1); return lock
+    except OSError:
+        return None
+
+def tray():
+    import threading, pystray
+    from PIL import Image
+    threading.Thread(target=lambda: asyncio.run(main()), daemon=True).start()
+    def title():
+        return "Phenix — телефон на связи" if LINKS else "Phenix — ждёт телефон"
+    icon = pystray.Icon("Phenix", Image.open(resource("phenix.ico")), title(), pystray.Menu(
+        pystray.MenuItem(lambda _: title(), None, enabled=False),
+        pystray.MenuItem("Подключить телефон (QR)", lambda: pair(), default=True),
+        pystray.MenuItem("Открыть папку Phenix", lambda: os.startfile(ROOT) if OS == "Windows" else None),
+        pystray.MenuItem("Журнал", lambda: os.startfile(D / "agent.log") if OS == "Windows" else None),
+        pystray.MenuItem("Выход", lambda i: (i.stop(), os._exit(0))),
+    ))
+    def refresh(i):
+        i.visible = True
+        while True:
+            i.title = title(); i.update_menu(); time.sleep(3)
+    icon.run(setup=refresh)
+
 if "--install" in sys.argv: autostart(True); sys.exit()
 if "--uninstall" in sys.argv: autostart(False); sys.exit()
+LOCK = single_instance()
 if "--pair" in sys.argv: pair()
-asyncio.run(main())
+if LOCK is None:  # Phenix уже работает: он сам примет телефон по новому коду
+    if "--pair" not in sys.argv: message("Phenix уже работает. Значок — в правом нижнем углу, у часов.")
+    sys.exit()
+try:
+    tray()
+except Exception as e:  # нет графической среды — работаем без значка
+    log(f"tray: {e}")
+    asyncio.run(main())
