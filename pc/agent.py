@@ -277,6 +277,7 @@ def pair():
     d = json.dumps({"v": 1, "pc": b64(pub(SK)), "room": ST["room"], "psk": ST["psk"], "relay": RELAY, "rt": RTOKEN}, separators=(",", ":"))
     q = qrcode.QRCode(border=2, box_size=10); q.add_data(d); q.make()
     q.print_ascii(invert=True)
+    (D / "pair-code.txt").write_text(d, encoding="utf-8")   # для ввода вручную, если камера не видит код
     png = D / "pair-qr.png"; q.make_image().save(png)   # у .exe нет консоли — открываем QR картинкой
     if OS == "Windows": os.startfile(png)
     elif OS == "Darwin": subprocess.Popen(["open", str(png)])
