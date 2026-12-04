@@ -642,12 +642,18 @@ def single_instance():
 def gui(hidden):
     import threading, pystray
     from PIL import Image
+    from window import brand_process; brand_process()     # до первого окна и значка у часов
     threading.Thread(target=lambda: asyncio.run(main()), daemon=True).start()
     def title():
         return "Phenix — телефон на связи" if LINKS else "Phenix — ждёт телефон"
     icon = pystray.Icon("Phenix", Image.open(resource("phenix.ico")), title(), pystray.Menu(
         pystray.MenuItem("Открыть Phenix", lambda: APP.ui.show(), default=True),
         pystray.MenuItem("Подключить телефон (QR)", lambda: pair()),
+        pystray.MenuItem("Остров", pystray.Menu(*[
+            pystray.MenuItem(name, (lambda s: lambda: APP.ui.island_set_style(s))(st), checked=(lambda s: lambda _: APP.ui.island_style() == s)(st), radio=True)
+            for st, name in (("float", "Капсула под краем экрана"), ("notch", "Вырез сверху, как камера"), ("clock", "У часов на панели задач"))] + [
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Показывать остров", lambda: APP.ui.island_set_mode("off" if APP.ui.island_wanted() else "phenix"), checked=lambda _: APP.ui.island_wanted())])),
         pystray.MenuItem("Открыть папку Phenix", lambda: os.startfile(ROOT) if OS == "Windows" else None),
         pystray.MenuItem("Журнал", lambda: os.startfile(D / "agent.log") if OS == "Windows" else None),
         pystray.MenuItem("Выход", lambda i: (i.stop(), os._exit(0))),

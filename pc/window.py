@@ -1,5 +1,5 @@
 """Окно Phenix на ПК (WebView2): тот же дизайн, что в макете. Закрытие окна прячет его в трей, Phenix продолжает работать."""
-import json, sys, threading
+import json, os, sys, threading
 from island import NativeIsland
 from pathlib import Path
 
@@ -7,6 +7,20 @@ from pathlib import Path
 def ui_path():
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     return base / "ui" / "index.html"
+
+
+def icon_path():
+    """Логотип Phenix для окна и панели задач (без него Windows показывает значок Python)."""
+    base = Path(sys._MEIPASS) if hasattr(sys, "_MEIPASS") else Path(__file__).resolve().parent.parent / "assets"
+    p = base / "phenix.ico"
+    return str(p) if p.exists() else None
+
+
+def brand_process():
+    """Своё имя приложения для Windows: окна Phenix собираются под логотипом Phenix, а не Python."""
+    if sys.platform != "win32": return
+    try: __import__("ctypes").windll.shell32.SetCurrentProcessExplicitAppUserModelID("Phenix")
+    except Exception: pass
 
 
 class Api:
@@ -29,6 +43,10 @@ class Api:
     def phone_nav(self, key): self._app.send_json({"t": "nav", "k": key})
 
     def island(self, on): self._app.ui.island_set_mode("phenix" if on else "off")
+    def island_style(self, s=None):
+        """float — капсула под краем экрана, notch — вырез у верхнего края, clock — у часов на панели задач."""
+        if s: self._app.ui.island_set_style(str(s))
+        return self._app.ui.island_style()
     def island_on(self): return self._app.ui.island_mode()
     def island_mode(self, m=None):
         """phenix — капсула Phenix, windows — уведомления Windows, both — оба, off — выключено."""
@@ -68,7 +86,20 @@ class Window:
         if m not in self.MODES: return
         c = self._cfg(); c["island_mode"] = m; c["island"] = m != "off"; self.cfg_path.write_text(json.dumps(c), "utf-8")
         self.island.enabled = m in ("phenix", "both")
+        self.push("island_mode", {"mode": m})
         if m in ("windows", "both"): self.app.notify("Phenix", "Так будут выглядеть события телефона")
+
+    STYLES = ("float", "notch", "clock")
+
+    def island_style(self):
+        s = self._cfg().get("island_style"); return s if s in self.STYLES else "float"
+
+    def island_set_style(self, s):
+        if s not in self.STYLES: return
+        c = self._cfg(); c["island_style"] = s; self.cfg_path.write_text(json.dumps(c), "utf-8")
+        self.island.set_style(s)
+        if s != "float" and self.island_mode() not in ("phenix", "both"): self.island_set_mode("both" if self.island_mode() == "windows" else "phenix")
+        self.push("island_style", {"style": s})
 
     def _win_notify(self): return self.island_mode() in ("windows", "both")
 
@@ -86,6 +117,28 @@ class Window:
         if kind == "toast": self.act("ok", data.get("text", ""), "", data.get("ms", 2800))
         if self.win and self.ready:
             try: self.win.evaluate_js(f"window.phenix&&phenix.emit({json.dumps(kind)},{json.dumps(data, ensure_ascii=False)})")
+            except Exception: pass
+
+    def _on_drop(self, e):
+        """Файлы, перетащенные в окно Phenix, уходят на телефон (папки пропускаем)."""
+        try: files = [f.get("pywebviewFullPath") for f in (e.get("dataTransfer") or {}).get("files", [])]
+        except Exception: files = []
+        files = [f for f in files if f and os.path.isfile(f)]
+        if not files:
+            return self.push("drop_result", {"n": 0})
+        n = 0
+        for f in files:
+            try: self.app.queue_file(f); n += 1
+            except Exception: pass
+        self.push("drop_result", {"n": n, "name": os.path.basename(files[0])})
+        self.act("up", f"Отправляю: {os.path.basename(files[0])}" if n == 1 else f"Отправляю файлов: {n}", "", 3000)
+
+    def _loaded(self):
+        try:
+            from webview.dom import DOMEventHandler
+            self.win.dom.document.events.drop += DOMEventHandler(self._on_drop, True, True)
+        except Exception as e:
+            try: self.app.log(f"window drop: {e}")
             except Exception: pass
 
     def show_pair(self, info):
@@ -109,7 +162,10 @@ class Window:
         def closing():           # крестик прячет окно, а не закрывает Phenix
             self.win.hide(); return False
         self.win.events.closing += closing
+        self.win.events.loaded += self._loaded           # перетаскивание файлов в окно
         if sys.platform == "win32":
-            try: self.island.create(webview, self.island_wanted())
+            try: self.island.create(webview, self.island_wanted(), self.island_style())
             except Exception: pass
-        webview.start(private_mode=False, storage_path=str(self.storage))
+        brand_process()
+        ico = icon_path()
+        webview.start(private_mode=False, storage_path=str(self.storage), **({"icon": ico} if ico else {}))

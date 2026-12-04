@@ -6,13 +6,22 @@
 
 В покое: точка связи, камера/микрофон/экран и заряд телефона. События раскрывают капсулу на пару секунд.
 Нажатие — карточка телефона с быстрыми кнопками. В играх и видео на весь экран остров прячется.
+
+Вид (style): float — капсула под верхним краем экрана; notch — вырез, приклеенный к верхнему краю, как камера
+у телефона; clock — маленькая «капля» на панели задач рядом с часами, раскрывается вверх.
+
+Файл, перетащенный на остров, уходит на телефон (OLE IDropTarget: пока файл над островом, тот раскрывается
+и подсказывает «Отпустите…»).
 """
 import ctypes, ctypes.wintypes as W, math, os, sys, threading, time
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 ACC, RED, ORANGE, BLUE, SUB, TEXT = (43, 217, 107), (255, 90, 95), (255, 159, 10), (10, 132, 255), (163, 163, 170), (245, 245, 247)
-SIZE = {"compact": (168, 34), "activity": (380, 54), "expanded": (400, 186)}
-WW, WH = 420, 200           # окно (в точках при 100%): самый большой вид + запас на «пружину»
+SIZE = {"compact": (168, 34), "activity": (380, 54), "expanded": (400, 186), "drop": (360, 64)}
+WW, WH = 440, 214           # окно (в точках при 100%): самый большой вид + запас на «пружину»
+STYLES = ("float", "notch", "clock")
+EAR = 10                    # «ушки» выреза: плавный переход от края экрана к острову
+M = 10                      # отступ капсулы от края окна у вида «у часов»
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
@@ -60,6 +69,8 @@ def _api():
         (g.DeleteObject, [W.HGDIOBJ], W.BOOL),
         (g.CreateDIBSection, [W.HDC, ctypes.POINTER(BITMAPINFOHEADER), U, ctypes.POINTER(P), W.HANDLE, W.DWORD], W.HBITMAP),
         (k.GetModuleHandleW, [W.LPCWSTR], W.HMODULE),
+        (u.FindWindowW, [W.LPCWSTR, W.LPCWSTR], W.HWND), (u.FindWindowExW, [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR], W.HWND),
+        (u.MonitorFromPoint, [W.POINT, W.DWORD], W.HMONITOR),
     ]:
         f.argtypes, f.restype = a, r
     try:
@@ -67,6 +78,86 @@ def _api():
     except AttributeError:
         pass
     return u, g, k
+
+
+class FORMATETC(ctypes.Structure):
+    _fields_ = [("cfFormat", ctypes.c_ushort), ("ptd", ctypes.c_void_p), ("dwAspect", W.DWORD), ("lindex", ctypes.c_long), ("tymed", W.DWORD)]
+
+
+class STGMEDIUM(ctypes.Structure):
+    _fields_ = [("tymed", W.DWORD), ("hGlobal", ctypes.c_void_p), ("pUnkForRelease", ctypes.c_void_p)]
+
+
+HRESULT = ctypes.c_long
+IID_IUNKNOWN = bytes.fromhex("00000000000000000000c00000000046".replace(" ", ""))
+IID_IDROPTARGET = bytes.fromhex("22010000000000000000c00000000046")   # {00000122-0000-0000-C000-000000000046}
+
+
+class DropTarget:
+    """Минимальный COM-объект IDropTarget на ctypes: окно острова принимает файлы из Проводника."""
+    _QI = ctypes.WINFUNCTYPE(HRESULT, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    _REF = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
+    _ENTER = ctypes.WINFUNCTYPE(HRESULT, ctypes.c_void_p, ctypes.c_void_p, W.DWORD, ctypes.c_int64, ctypes.POINTER(W.DWORD))
+    _OVER = ctypes.WINFUNCTYPE(HRESULT, ctypes.c_void_p, W.DWORD, ctypes.c_int64, ctypes.POINTER(W.DWORD))
+    _LEAVE = ctypes.WINFUNCTYPE(HRESULT, ctypes.c_void_p)
+    _GETDATA = ctypes.WINFUNCTYPE(HRESULT, ctypes.c_void_p, ctypes.POINTER(FORMATETC), ctypes.POINTER(STGMEDIUM))
+    _QGD = ctypes.WINFUNCTYPE(HRESULT, ctypes.c_void_p, ctypes.POINTER(FORMATETC))
+
+    def __init__(self, enter, over, leave, drop):
+        self.ok = False
+        def qi(this, riid, ppv):
+            iid = ctypes.string_at(riid, 16)
+            if iid in (IID_IUNKNOWN, IID_IDROPTARGET): ppv[0] = this; return 0
+            ppv[0] = None; return 0x80004002 - (1 << 32)          # E_NOINTERFACE
+        def eff(pe, ok): pe[0] = 1 if ok else 0                 # DROPEFFECT_COPY / NONE
+        def on_enter(this, data, keys, pt, pe):
+            self.ok = self._has_files(data); eff(pe, self.ok); self._safe(enter, self.ok); return 0
+        def on_over(this, keys, pt, pe): eff(pe, self.ok); self._safe(over); return 0
+        def on_leave(this): self._safe(leave); return 0
+        def on_drop(this, data, keys, pt, pe):
+            files = self._files(data); eff(pe, bool(files)); self._safe(drop, files); return 0
+        self._fns = [self._QI(qi), self._REF(lambda t: 1), self._REF(lambda t: 1),
+                     self._ENTER(on_enter), self._OVER(on_over), self._LEAVE(on_leave), self._ENTER(on_drop)]
+        self._vt = (ctypes.c_void_p * 7)(*[ctypes.cast(f, ctypes.c_void_p) for f in self._fns])
+        self._obj = ctypes.c_void_p(ctypes.addressof(self._vt))     # объект COM = указатель на таблицу методов
+
+    @staticmethod
+    def _safe(f, *a):
+        try: f(*a)
+        except Exception: pass
+
+    @property
+    def ptr(self): return ctypes.byref(self._obj)
+
+    @staticmethod
+    def _fmt(): return FORMATETC(15, None, 1, -1, 1)          # CF_HDROP, DVASPECT_CONTENT, TYMED_HGLOBAL
+
+    def _method(self, data, idx, proto):
+        vt = ctypes.cast(data, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+        return proto(vt[idx])
+
+    def _has_files(self, data):
+        try: return self._method(data, 5, self._QGD)(data, ctypes.byref(self._fmt())) == 0     # IDataObject::QueryGetData
+        except Exception: return False
+
+    def _files(self, data):
+        out = []
+        try:
+            stg = STGMEDIUM()
+            if self._method(data, 3, self._GETDATA)(data, ctypes.byref(self._fmt()), ctypes.byref(stg)) != 0: return out   # GetData
+            sh = ctypes.WinDLL("shell32"); sh.DragQueryFileW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_uint]; sh.DragQueryFileW.restype = ctypes.c_uint
+            n = sh.DragQueryFileW(stg.hGlobal, 0xFFFFFFFF, None, 0)
+            for i in range(n):
+                ln = sh.DragQueryFileW(stg.hGlobal, i, None, 0); buf = ctypes.create_unicode_buffer(ln + 1)
+                sh.DragQueryFileW(stg.hGlobal, i, buf, ln + 1); out.append(buf.value)
+            ole = ctypes.WinDLL("ole32"); ole.ReleaseStgMedium.argtypes = [ctypes.POINTER(STGMEDIUM)]; ole.ReleaseStgMedium(ctypes.byref(stg))
+        except Exception:
+            pass
+        return out
+
+
+def _plural(n, one, few, many):
+    return one if n % 10 == 1 and n % 100 != 11 else few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
 
 
 def _font(names, size):
@@ -89,10 +180,35 @@ class NativeIsland:
         self.dirty = True; self.k = 1.0; self.pos = (0, 0); self.fonts = {}
         self.later = []   # (время, функция) — отложенные действия в потоке окна
         self.fade = 1.0
+        self.style = "float"; self.restyle = False
+
+    # ---------- вид острова ----------
+    def set_style(self, style):
+        """Сменить вид на ходу: остров «схлопывается» и заново появляется уже на новом месте."""
+        if style not in STYLES or style == self.style: return
+        with self.lock:
+            self.style = style; self.restyle = True; self.dirty = True
+
+    def _size(self, s):
+        """У часов остров в покое — маленькая «капля»: точка связи, значки и заряд, без лишнего."""
+        if s == "compact" and self.style == "clock":
+            P = self.P; n = sum(1 for key in ("cam", "mic", "mirror") if P[key])
+            if not P["online"]: return (52, 28)
+            return ((74 if P["bat"] is not None else 40) + 10 * n, 28)
+        return SIZE[s]
+
+    def _x0(self, w): return WW - M - w if self.style == "clock" else (WW - w) / 2
+    def _y0(self, h): return WH - h if self.style == "clock" else 0
+
+    def _pop(self):
+        """Появление: капсула вырастает из маленькой и проявляется."""
+        self.tgt = list(self._size(self.state))
+        self.frm = [max(30.0, self.tgt[0] * 0.35), max(20.0, self.tgt[1] * 0.75)]; self.cur = list(self.frm); self.t0 = time.time(); self.fade = 0.0
 
     # ---------- снаружи (любой поток) ----------
-    def create(self, _webview=None, enabled=True):
+    def create(self, _webview=None, enabled=True, style="float"):
         self.enabled = enabled
+        if style in STYLES: self.style = style
         if sys.platform == "win32":
             threading.Thread(target=self._run, name="island", daemon=True).start()
 
@@ -121,17 +237,18 @@ class NativeIsland:
                         self._activity("phone" if key == "mirror" else key, t[0 if P[key] else 1], "", 2400, None, "" if P[key] else "bad")
             elif kind == "act":
                 self._activity(d.get("icon", "ok"), d.get("title", ""), d.get("sub") or "", d.get("ms") or 3000, d.get("prog"), d.get("kind") or "")
+            if self.state == "compact" and list(self._size("compact")) != self.tgt: self._go("compact")   # «капля» подстраивается под содержимое
             self.dirty = True
 
     # ---------- состояние (под self.lock) ----------
     def _activity(self, icon, title, sub="", ms=3000, prog=None, kind=""):
-        if self.state == "expanded": return
+        if self.state in ("expanded", "drop"): return
         self.act = {"icon": icon, "title": title, "sub": sub, "prog": prog, "kind": kind}
         if self.state != "activity": self._go("activity")
         self.back_at = time.time() + ms / 1000
 
     def _go(self, s):
-        self.state = s; self.frm = list(self.cur); self.tgt = list(SIZE[s]); self.t0 = time.time(); self.dirty = True
+        self.state = s; self.frm = list(self.cur); self.tgt = list(self._size(s)); self.t0 = time.time(); self.dirty = True
         if s != "activity": self.back_at = 0
 
     # ---------- окно ----------
@@ -149,6 +266,7 @@ class NativeIsland:
             u.SetTimer(self.hwnd, 1, 15, None)       # анимация и наведение
             u.SetTimer(self.hwnd, 2, 1500, None)     # игры на весь экран, «поверх всех»
             self.ready = True
+            self._drop_init()
             try: self.app.ui_ready_island()
             except Exception: pass
             self._watch()
@@ -160,14 +278,82 @@ class NativeIsland:
             except Exception: pass
 
     def _place(self):
-        u = self.u
+        u, k0 = self.u, self.k
         try: self.k = (u.GetDpiForWindow(self.hwnd) or 96) / 96
         except Exception: self.k = 1.0
+        k = self.k
+        if k != k0: self.fonts = {}
         mi = MONITORINFO(); mi.cbSize = ctypes.sizeof(MONITORINFO)
-        u.GetMonitorInfoW(u.MonitorFromWindow(self.hwnd, 1), ctypes.byref(mi))
-        r = mi.rcMonitor; w, h = int(WW * self.k), int(WH * self.k)
-        self.pos = (r.left + (r.right - r.left - w) // 2, r.top + int(6 * self.k))
-        self.fonts = {}; self.dirty = True
+        u.GetMonitorInfoW(u.MonitorFromPoint(W.POINT(0, 0), 1), ctypes.byref(mi))      # основной монитор
+        r, wa = mi.rcMonitor, mi.rcWork; w, h = int(WW * k), int(WH * k)
+        if self.style == "clock":
+            self.pos = self._clock_pos(r, wa, w, h)
+        else:
+            self.pos = (r.left + (r.right - r.left - w) // 2, r.top + (0 if self.style == "notch" else int(6 * k)))
+        self.dirty = True
+
+    def _clock_pos(self, r, wa, w, h):
+        """Капсула — на панели задач слева от часов и значков; если панель не снизу, то над правым нижним углом."""
+        u, k = self.u, self.k
+        try:
+            tb = u.FindWindowW("Shell_TrayWnd", None)
+            tr, nr = W.RECT(), W.RECT()
+            if tb and u.GetWindowRect(tb, ctypes.byref(tr)):
+                bottom_bar = tr.top > (r.top + r.bottom) // 2 and (tr.right - tr.left) > (tr.bottom - tr.top) and tr.top < r.bottom - 8
+                notify = u.FindWindowExW(tb, None, "TrayNotifyWnd", None)
+                if bottom_bar and notify and u.GetWindowRect(notify, ctypes.byref(nr)) and nr.left > tr.left:
+                    right = nr.left - int(8 * k)
+                    bottom = (tr.top + tr.bottom) // 2 + int(self._size("compact")[1] / 2 * k)
+                    return (right - w + int(M * k), bottom - h)
+        except Exception:
+            pass
+        return (wa.right - int(12 * k) - w + int(M * k), wa.bottom - int(12 * k) - h)
+
+    # ---------- перетаскивание файлов на остров ----------
+    def _drop_init(self):
+        try:
+            ole = ctypes.WinDLL("ole32"); ole.OleInitialize(None)
+            ole.RegisterDragDrop.argtypes = [W.HWND, ctypes.c_void_p]; ole.RegisterDragDrop.restype = HRESULT
+            self.dt = DropTarget(self._drag_enter, self._drag_over, self._drag_leave, self._drag_drop)
+            r = ole.RegisterDragDrop(self.hwnd, self.dt.ptr)
+            if r != 0: self.app.log(f"island: RegisterDragDrop {r:#x}")
+        except Exception as e:
+            try: self.app.log(f"island drop: {e}")
+            except Exception: pass
+
+    def _drag_enter(self, ok):
+        with self.lock:
+            self.drag_at = time.time()
+            if self.state == "drop": return
+            on = self.P["online"]
+            self.act = ({"icon": "up", "title": "Отпустите — отправлю на телефон", "sub": (self.P["model"] or "Телефон") if on else "Телефон не на связи — отправлю, когда появится", "prog": None, "kind": "" if on else "warn"}
+                        if ok else {"icon": "off", "title": "Сюда можно перетащить только файлы", "sub": "", "prog": None, "kind": "bad"})
+            self._go("drop")
+
+    def _drag_over(self):
+        self.drag_at = time.time()
+
+    def _drag_leave(self):
+        with self.lock:
+            if self.state == "drop": self._go("compact")
+
+    def _drag_drop(self, files):
+        with self.lock:
+            if self.state == "drop": self._go("compact")
+        files = [f for f in files if os.path.isfile(f)]
+        if not files:
+            with self.lock: self.later.append((time.time() + 0.35, lambda: self._activity("off", "Папки не отправляются", "Перетащите сами файлы", 3000, None, "bad")))
+            return
+        def send():
+            bad = 0
+            for f in files:
+                try: self.app.queue_file(f)
+                except Exception: bad += 1
+            n = len(files) - bad
+            title = (f"Отправляю: {os.path.basename(files[0])}" if n == 1 else f"Отправляю {n} {_plural(n, 'файл', 'файла', 'файлов')}") if n else "Не получилось взять файл"
+            sub = ("на " + (self.P["model"] or "телефон")) if self.P["online"] else "Уйдёт, когда телефон подключится"
+            with self.lock: self._activity("up" if n else "off", title, sub if n else "", 3200, None, "" if n and self.P["online"] else "warn" if n else "bad")
+        with self.lock: self.later.append((time.time() + 0.35, lambda: threading.Thread(target=send, daemon=True).start()))
 
     def _wndproc(self, h, m, wp, lp):
         try:
@@ -199,24 +385,34 @@ class NativeIsland:
                     full = (r.left, r.top, r.right, r.bottom) == (m.left, m.top, m.right, m.bottom)
         except Exception:
             pass
+        if self.style == "clock" and not self.hidden:       # значки в трее добавились или пропали — часы сдвинулись
+            old = self.pos; self._place()
+            if self.pos != old: self.dirty = True
         hide = full or not self.enabled
         if hide != self.hidden:
             self.hidden = hide
+            if not hide:
+                with self.lock: self._pop(); self.dirty = True
             u.ShowWindow(self.hwnd, 0 if hide else 4)
-            if not hide: self.dirty = True
         elif not hide:
             u.SetWindowPos(self.hwnd, W.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 
     def _tick(self):
         now = time.time()
+        if self.restyle:
+            self.restyle = False; self._place()
+            with self.lock: self._pop()
+            if self.style == "clock": self.u.SetWindowPos(self.hwnd, W.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
         with self.lock:
             for item in [x for x in self.later if x[0] <= now]:
                 self.later.remove(item); item[1]()
             if self.state == "activity" and self.back_at and now >= self.back_at: self._go("compact")
+            if self.state == "drop" and now - getattr(self, "drag_at", now) > 8: self._go("compact")   # Windows не сообщил, что файл унесли
             # раскрытая карточка сворачивается, если мышь ушла с неё на 1,4 с
             pt = W.POINT(); self.u.GetCursorPos(ctypes.byref(pt))
-            lx, ly = (pt.x - self.pos[0]) / self.k, (pt.y - self.pos[1]) / self.k
-            w, h = self.cur; inside = (WW - w) / 2 <= lx <= (WW + w) / 2 and 0 <= ly <= h
+            w, h = self.cur; x0 = self._x0(w)
+            lx, ly = (pt.x - self.pos[0]) / self.k, (pt.y - self.pos[1]) / self.k - self._y0(h)
+            inside = x0 <= lx <= x0 + w and 0 <= ly <= h
             if self.state == "expanded":
                 if inside: self.out_since = None
                 elif self.out_since is None: self.out_since = now
@@ -236,10 +432,10 @@ class NativeIsland:
         self._blit(img)
 
     def _click(self, x, y):
-        lx, ly = x / self.k, y / self.k
         with self.lock:
-            w, h = self.cur
-            if not ((WW - w) / 2 <= lx <= (WW + w) / 2 and 0 <= ly <= h): return
+            w, h = self.cur; x0 = self._x0(w)
+            lx, ly = x / self.k, y / self.k - self._y0(h)
+            if not (x0 <= lx <= x0 + w and 0 <= ly <= h) or self.state == "drop": return
             if self.state == "expanded":
                 a = next((a for (x1, y1, x2, y2, a) in self.buttons if x1 <= lx <= x2 and y1 <= ly <= y2), None)
                 if not a: return
@@ -274,11 +470,20 @@ class NativeIsland:
     def _render(self):
         k, S = self.k, 2                                  # фигуры рисуем в 2 раза крупнее и уменьшаем — края гладкие
         cw, ch = int(WW * k), int(WH * k)
-        w, h = self.cur; x0 = (WW - w) / 2
+        w, h = self.cur; x0 = self._x0(w)
         r = 30 if self.state == "expanded" else h / 2
         r = min(r, h / 2, w / 2)
-        big = Image.new("L", (cw * S, ch * S), 0)
-        ImageDraw.Draw(big).rounded_rectangle([x0 * k * S, 0, (x0 + w) * k * S, h * k * S], radius=r * k * S, fill=255)
+        big = Image.new("L", (cw * S, ch * S), 0); bd = ImageDraw.Draw(big)
+        box = [x0 * k * S, 0, (x0 + w) * k * S, h * k * S]
+        if self.style == "notch":
+            # верх — заодно с краем экрана, внизу скругления, по бокам вогнутые «ушки», как у выреза под камеру
+            bd.rounded_rectangle(box, radius=r * k * S, fill=255, corners=(False, False, True, True))
+            e = EAR * k * S
+            for ex, cx in ((box[0] - e, box[0] - e), (box[2], box[2] + e)):
+                bd.rectangle([ex, 0, ex + e, e], fill=255)
+                bd.ellipse([cx - e, 0, cx + e, 2 * e], fill=0)
+        else:
+            bd.rounded_rectangle(box, radius=r * k * S, fill=255)
         mask = big.resize((cw, ch), Image.LANCZOS)
         base = Image.new("RGBA", (cw, ch), (0, 0, 0, 0)); base.putalpha(mask)
 
@@ -292,6 +497,11 @@ class NativeIsland:
         if fade < 1: a = a.point(lambda v: int(v * fade))
         layer.putalpha(ImageChops.multiply(a, mask))                # содержимое не вылезает за капсулу
         base.alpha_composite(layer)
+        if fade < 1 and self.frm is not None:                       # при появлении проявляется и сама капсула
+            base.putalpha(base.getchannel("A").point(lambda v: int(v * (0.35 + 0.65 * fade))))
+        y0 = round(self._y0(h) * k)
+        if y0 > 0:                                                  # вид «у часов» растёт вверх
+            out = Image.new("RGBA", (cw, ch), (0, 0, 0, 0)); out.paste(base.crop((0, 0, cw, ch - y0)), (0, y0)); return out
         return base
 
     def _blit(self, img):
@@ -351,8 +561,20 @@ class NativeIsland:
         hi.rounded_rectangle(self._xy(S, x + 21.5, cy - 2, x + 23, cy + 2), radius=.75 * self.k * S, fill=(107, 107, 114))
         self._text(lo, x - 6, cy, f"{v}%", 13, "b", RED if v < 20 and not chg else ACC if chg else TEXT, "rm")
 
+    def _draw_drop(self, hi, lo, x0, w, h, S):
+        self._draw_activity(hi, lo, x0, w, h, S)
+
     def _draw_compact(self, hi, lo, x0, w, h, S):
         P, cy = self.P, h / 2
+        if self.style == "clock":                     # «капля» у часов
+            hi.ellipse(self._xy(S, x0 + 11, cy - 4, x0 + 19, cy + 4), fill=ACC if P["online"] else RED)
+            x = x0 + 25
+            for key, col in (("cam", ACC), ("mic", ORANGE), ("mirror", BLUE)):
+                if P[key]: hi.ellipse(self._xy(S, x, cy - 3, x + 6, cy + 3), fill=col); x += 10
+            v, chg = P["bat"], P["charging"]
+            if not P["online"]: self._icon(hi, "phone", x0 + w - 18, cy, 15, SUB, S, 1.8)
+            elif v is not None: self._text(lo, x0 + w - 11, cy, f"{v}%", 13, "b", RED if v < 20 and not chg else ACC if chg else TEXT, "rm")
+            return
         hi.ellipse(self._xy(S, x0 + 14, cy - 4, x0 + 22, cy + 4), fill=ACC if P["online"] else RED)
         x = x0 + 30
         for key, col in (("cam", ACC), ("mic", ORANGE), ("mirror", BLUE)):

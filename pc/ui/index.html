@@ -14,9 +14,16 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .press:active{transform:scale(.96)}
 .lift:hover{transform:translateY(-3px)}
 #wrap{display:flex;height:100%}
-main{flex:1;min-width:0;overflow:auto;padding:40px 44px 130px}
+main{flex:1;min-width:0;overflow:auto;padding:40px 44px 130px;position:relative}
 .view{display:flex;flex-direction:column;gap:20px;animation:in .45s cubic-bezier(.22,1,.36,1) both}
+.view.fromR{animation:inR .5s cubic-bezier(.22,1,.36,1) both}.view.fromL{animation:inL .5s cubic-bezier(.22,1,.36,1) both}
+.view.leave{position:absolute;left:44px;right:44px;pointer-events:none;animation:outL .28s cubic-bezier(.4,0,1,1) both}
+.view.leave.toR{animation-name:outR}
 @keyframes in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes inR{from{opacity:0;transform:translateX(56px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes inL{from{opacity:0;transform:translateX(-56px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes outL{to{opacity:0;transform:translateX(-40px) scale(.985)}}
+@keyframes outR{to{opacity:0;transform:translateX(40px) scale(.985)}}
 h1{margin:0;font-size:34px;font-weight:700;letter-spacing:-.8px}
 .status{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--sub);margin-top:6px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 4px var(--accSoft)}
@@ -44,8 +51,27 @@ aside .in{width:340px;height:100%;overflow:auto;padding:40px 28px 120px;display:
 .chip.sel{background:var(--accSoft);color:var(--text);box-shadow:inset 0 0 0 1.5px var(--acc)}
 .sw{flex:0 0 40px;height:40px;border-radius:12px}.sw.sel{box-shadow:inset 0 0 0 3px var(--text)}
 #dock{position:fixed;bottom:26px;z-index:20;display:flex;gap:4px;padding:6px;border-radius:34px;background:var(--dock);backdrop-filter:blur(22px);box-shadow:0 14px 40px rgba(0,0,0,.28),inset 0 0 0 1px var(--line);transition:left .5s cubic-bezier(.34,1.3,.64,1),transform .5s cubic-bezier(.34,1.3,.64,1)}
-#dock button{height:52px;min-width:52px;border-radius:26px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:600;color:var(--sub)}
-#dock button.on{background:var(--accSoft);color:var(--acc);padding:0 18px}
+#dock button{position:relative;z-index:1;height:52px;min-width:52px;border-radius:26px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;color:var(--sub);transition:color .3s,padding .5s cubic-bezier(.34,1.3,.64,1),background-color .3s,transform .45s cubic-bezier(.34,1.56,.64,1)}
+#dock button:hover{color:var(--text)}
+#dock button.on{color:var(--acc);padding:0 18px}
+#dock button.tog.on{background:var(--accSoft)}
+#dock .lb{display:block;max-width:0;opacity:0;margin-left:0;overflow:hidden;white-space:nowrap;transition:max-width .5s cubic-bezier(.34,1.3,.64,1),opacity .25s,margin-left .5s cubic-bezier(.34,1.3,.64,1)}
+#dock button.on .lb{max-width:140px;opacity:1;margin-left:8px;transition:max-width .5s cubic-bezier(.34,1.3,.64,1),opacity .35s .1s,margin-left .5s cubic-bezier(.34,1.3,.64,1)}
+#dock .pill{position:absolute;top:6px;left:6px;height:52px;width:52px;border-radius:26px;background:var(--accSoft);pointer-events:none;transition:left .55s cubic-bezier(.34,1.3,.64,1),width .55s cubic-bezier(.34,1.3,.64,1)}
+#dock .pill.squash{animation:squash .55s cubic-bezier(.34,1.3,.64,1)}
+@keyframes squash{35%{transform:scaleY(.86)}}
+.ist{flex:1 1 0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 6px 9px;border-radius:14px;background:var(--chip);color:var(--sub);font-size:12px;font-weight:500;line-height:1.25;text-align:center}
+.ist.sel{background:var(--accSoft);color:var(--text);box-shadow:inset 0 0 0 1.5px var(--acc)}
+.ist .scr{position:relative;width:78px;height:50px;border-radius:7px;background:linear-gradient(160deg,#3a3f55,#23263a);overflow:hidden;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.ist .cap{position:absolute;left:50%;top:4px;width:28px;height:8px;border-radius:4px;background:#000;transform:translateX(-50%);box-shadow:0 0 0 .5px rgba(255,255,255,.2)}
+.ist.notch .cap{top:0;border-radius:0 0 5px 5px}
+.ist .bar{position:absolute;left:0;right:0;bottom:0;height:8px;background:rgba(255,255,255,.22)}
+.ist .bar i{position:absolute;right:4px;top:2.5px;width:10px;height:3px;border-radius:2px;background:rgba(255,255,255,.55)}
+.ist.clock .cap{left:auto;right:17px;top:auto;bottom:1.5px;width:20px;height:5px;border-radius:3px;transform:none}
+.ist.sel .cap{animation:capPulse 2.4s cubic-bezier(.34,1.3,.64,1) infinite}
+.ist.sel.clock .cap{animation-name:capPulseR}
+@keyframes capPulse{0%,55%,100%{width:28px;height:8px}20%,40%{width:46px;height:11px}}
+@keyframes capPulseR{0%,55%,100%{width:20px;height:5px}20%,40%{width:34px;height:5px}}
 #toast{position:fixed;top:12px;left:calc((100% - var(--pw, 0px)) / 2);z-index:40;transform:translateX(-50%);background:#000;color:#F5F5F7;height:34px;min-width:140px;border-radius:17px;padding:0 16px;font-size:13px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:10px;white-space:nowrap;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 10px 30px rgba(0,0,0,.3);cursor:pointer;transition:min-width .55s cubic-bezier(.34,1.56,.64,1),height .45s cubic-bezier(.34,1.4,.64,1),border-radius .45s,padding .45s,font-size .3s,left .5s cubic-bezier(.34,1.2,.64,1)}
 #toast.on{min-width:320px;height:48px;border-radius:24px;padding:0 22px;font-size:14px}
 #toast i{width:8px;height:8px;border-radius:50%;background:var(--red);flex:none;transition:background .4s}
@@ -63,6 +89,12 @@ aside .in{width:340px;height:100%;overflow:auto;padding:40px 28px 120px;display:
 .btn.pri{background:var(--acc);color:#07140C}
 .file{display:flex;align-items:center;gap:16px;padding:16px 0;border-top:1px solid var(--line);width:100%;text-align:left}
 .file:first-child{border-top:0}
+#drop{position:fixed;inset:14px;z-index:60;border-radius:calc(var(--r) + 4px);background:rgba(10,10,12,.72);backdrop-filter:blur(10px);box-shadow:inset 0 0 0 2px var(--acc);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;opacity:0;pointer-events:none;transform:scale(.97);transition:opacity .2s,transform .4s cubic-bezier(.34,1.4,.64,1)}
+#drop.on{opacity:1;transform:none}
+#drop .di{width:84px;height:84px;border-radius:50%;background:var(--accSoft);color:var(--acc);display:flex;align-items:center;justify-content:center;transition:transform .45s cubic-bezier(.34,1.56,.64,1)}
+#drop.on .di{animation:bob 1.6s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-8px)}}
+#drop b{font-size:22px;color:#F5F5F7}#drop span{font-size:14px;color:#A3A3AA}
 .fic{width:46px;height:46px;border-radius:14px;background:var(--accSoft);color:var(--acc);display:flex;align-items:center;justify-content:center;flex:none}
 </style>
 </head>
@@ -70,6 +102,7 @@ aside .in{width:340px;height:100%;overflow:auto;padding:40px 28px 120px;display:
 <div id="toast" role="status"><i></i><span id="toastT"></span></div>
 <div id="wrap"><main id="main"></main><aside id="panel"><div class="in" id="panelIn"></div></aside></div>
 <nav id="dock" aria-label="Разделы"></nav>
+<div id="drop" aria-hidden="true"><div class="di"></div><b>Отпустите — отправлю на телефон</b><span id="dropSub"></span></div>
 <div id="scrim"></div><div id="modal" role="dialog" aria-modal="true"></div>
 <script>
 'use strict';
@@ -79,7 +112,7 @@ const call = (m, ...a) => { const x = api(); return x && x[m] ? x[m](...a) : Pro
 const DEF = { theme: 'graphite', accent: '#2BD96B', radius: 28, dockPos: 'center', labels: true, layout: 'both', slots: ['pbat', 'pmem', 'cpu', 'ram'], big: 'pbat', panel: false };
 const S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('phenix.pc') || '{}'));
 const save = () => localStorage.setItem('phenix.pc', JSON.stringify(S));
-const L = { island: 'phenix', view: 'home', online: false, phone: {}, pc: {}, files: [], mirror: null, mirrorOn: false, cam: false, mic: false, host: '' };
+const L = { island: 'phenix', istyle: 'float', view: 'home', online: false, phone: {}, pc: {}, files: [], mirror: null, mirrorOn: false, cam: false, mic: false, host: '' };
 const THEMES = {
   graphite: { name: 'Графит', bg: '#121214', card: '#1E1E21', chip: '#2A2A2E', panel: '#18181B', text: '#F5F5F7', sub: '#A3A3AA', track: '#2F2F34', dock: 'rgba(40,40,44,.84)', line: 'rgba(255,255,255,.08)' },
   amoled: { name: 'Чёрная', bg: '#000', card: '#161618', chip: '#232326', panel: '#0C0C0D', text: '#F5F5F7', sub: '#A3A3AA', track: '#29292D', dock: 'rgba(30,30,33,.86)', line: 'rgba(255,255,255,.1)' },
@@ -123,10 +156,24 @@ function dock() {
   const d = $('#dock'), panelW = S.panel ? 340 : 0;
   const pos = { left: ['48px', '0'], center: [`calc((100% - ${panelW}px) / 2)`, '-50%'], right: [`calc(100% - ${panelW + 48}px)`, '-100%'] }[S.dockPos];
   d.style.left = pos[0]; d.style.transform = `translateX(${pos[1]})`;
-  d.innerHTML = [['home', 'Обзор', I.home], ['phone', 'Телефон', I.phone], ['files', 'Файлы', I.files], ['design', 'Оформление', I.design]].map(([id, n, ic]) => {
-    const on = id === 'design' ? S.panel : L.view === id;
-    return `<button class="spring press ${on ? 'on' : ''}" data-go="${id}" aria-label="${n}">${svg(ic, 23)}${S.labels && on ? `<span>${n}</span>` : ''}</button>`; }).join('');
+  if (!d.firstChild) d.innerHTML = '<span class="pill"></span>' + TABS.map(([id, n, ic]) =>
+    `<button class="press ${id === 'design' ? 'tog' : ''}" data-go="${id}" aria-label="${n}">${svg(ic, 23)}<span class="lb">${n}</span></button>`).join('');
+  // итоговая ширина каждой кнопки (подписи ещё разворачиваются, поэтому считаем, а не меряем)
+  let x = 6, pillX = 6, pillW = 52;
+  d.querySelectorAll('button').forEach((b) => {
+    const id = b.dataset.go, on = id === 'design' ? S.panel : L.view === id, lb = b.querySelector('.lb');
+    b.classList.toggle('on', on); b.setAttribute('aria-current', on && id !== 'design' ? 'page' : 'false');
+    lb.style.display = S.labels ? '' : 'none';
+    const w = on ? Math.max(52, 36 + 23 + (S.labels ? 8 + lb.scrollWidth : 0)) : 52;
+    if (on && id !== 'design') { pillX = x; pillW = w; }
+    x += w + 4;
+  });
+  const p = d.querySelector('.pill'), moved = p.style.left && p.style.left !== pillX + 'px';
+  p.style.left = pillX + 'px'; p.style.width = pillW + 'px';
+  if (moved) { p.classList.remove('squash'); void p.offsetWidth; p.classList.add('squash'); }
 }
+const TABS = [['home', 'Обзор', I.home], ['phone', 'Телефон', I.phone], ['files', 'Файлы', I.files], ['design', 'Оформление', I.design]];
+const VIEWS = ['home', 'phone', 'files'];
 
 function head(title) {
   return `<div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px"><div><h1>${title}</h1>
@@ -189,14 +236,29 @@ function panel() {
    ${g('Панель: подписи', [[false, 'Только значки'], [true, 'С подписью']].map(([v, n]) => ch(n, S.labels === v, 'labels', v)).join(''))}
    ${g('Виджеты', [['grid', 'Кольца'], ['big', 'Одно число'], ['both', 'Оба']].map(([v, n]) => ch(n, S.layout === v, 'layout', v)).join(''))}
    ${g('Остров на рабочем столе', [['phenix', 'Остров Phenix'], ['windows', 'Уведомления Windows'], ['both', 'Оба'], ['off', 'Выкл']].map(([v, n]) => `<button class="chip spring press ${L.island === v ? 'sel' : ''}" data-act="isl" data-v="${v}">${n}</button>`).join(''))}
-   <p class="hint" style="margin-top:-8px">«Остров Phenix» — чёрная капсула вверху экрана: заряд телефона, файлы, буфер, камера и микрофон; нажмите на неё — откроются быстрые кнопки, в играх на весь экран прячется сама. «Уведомления Windows» — те же события системными уведомлениями у часов.</p>
+   <p class="hint" style="margin-top:-8px">«Остров Phenix» — чёрная капсула: заряд телефона, файлы, буфер, камера и микрофон; нажмите на неё — откроются быстрые кнопки, в играх на весь экран прячется сама. «Уведомления Windows» — те же события системными уведомлениями у часов.</p>
+   ${L.island === 'phenix' || L.island === 'both' ? `<div style="display:flex;flex-direction:column;gap:10px"><span style="font-size:13px;font-weight:600;color:var(--sub)">Где остров</span><div style="display:flex;gap:8px">${ISTYLES.map(([v, n]) => `<button class="ist spring press ${v} ${L.istyle === v ? 'sel' : ''}" data-act="istyle" data-v="${v}" aria-pressed="${L.istyle === v}"><span class="scr"><span class="cap"></span>${v === 'clock' ? '<span class="bar"><i></i></span>' : ''}</span>${n}</button>`).join('')}</div></div>
+   <p class="hint" style="margin-top:-8px">Вид можно сменить и в меню значка Phenix у часов → «Остров».</p>` : ''}
    <button class="btn spring press" data-act="pair" style="text-align:left">Подключить другой телефон (QR или код)</button>
    <p class="hint" style="margin-top:-8px">Подключённые телефоны Phenix запоминает: после обрыва связи они находят компьютер сами, без нового кода.</p>
    <button class="btn spring press" data-act="forget" style="text-align:left;color:var(--red)">Забыть все телефоны</button>
    <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub);text-align:left">Сбросить оформление</button>`;
 }
+const ISTYLES = [['float', 'Капсула'], ['notch', 'Вырез сверху'], ['clock', 'У часов']];
 let lastView = null;
-function render() { document.documentElement.style.setProperty('--pw', S.panel ? '340px' : '0px'); islandIdle(); const anim = lastView !== L.view; lastView = L.view; $('#main').innerHTML = `<div class="view" style="${anim ? '' : 'animation:none'}">${{ home: vHome, phone: vPhone, files: vFiles }[L.view]()}</div>`; dock(); panel(); }
+function render() {
+  document.documentElement.style.setProperty('--pw', S.panel ? '340px' : '0px'); islandIdle();
+  const m = $('#main'), anim = lastView !== L.view, html = { home: vHome, phone: vPhone, files: vFiles }[L.view]();
+  const dir = lastView == null ? 0 : Math.sign(VIEWS.indexOf(L.view) - VIEWS.indexOf(lastView)); lastView = L.view;
+  const v = document.createElement('div'); v.className = 'view' + (anim && dir ? (dir > 0 ? ' fromR' : ' fromL') : ''); if (!anim) v.style.animation = 'none'; v.innerHTML = html;
+  const old = m.querySelector('.view:not(.leave)');
+  m.querySelectorAll('.view.leave').forEach((e) => e.remove());
+  if (anim && dir && old && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    old.style.top = old.offsetTop + 'px'; old.classList.add('leave'); if (dir < 0) old.classList.add('toR');
+    setTimeout(() => old.remove(), 300); m.appendChild(v);
+  } else { m.replaceChildren(v); }
+  dock(); panel();
+}
 // живые числа: меняем только значения, страницу не перерисовываем (иначе она «мигает» каждые 2 секунды)
 function refresh() {
   islandIdle();
@@ -255,6 +317,7 @@ document.addEventListener('click', async (e) => {
   else if (a === 'pairclose') closeModal();
   else if (a === 'forget') { if (confirm('Забыть все подключённые телефоны? Подключить их снова можно будет по QR или коду.')) showPair(await call('forget_phones')); }
   else if (a === 'isl') { L.island = t.dataset.v; call('island_mode', L.island); panel(); toast({ phenix: 'Остров Phenix включён', windows: 'События — в уведомлениях Windows', both: 'Остров и уведомления Windows', off: 'Остров выключен' }[L.island]); }
+  else if (a === 'istyle') { L.istyle = t.dataset.v; panel(); const v = await call('island_style', L.istyle); if (v) L.istyle = v; toast({ float: 'Остров — капсулой под краем экрана', notch: 'Остров — вырезом у верхнего края', clock: 'Остров — у часов на панели задач' }[L.istyle]); }
   else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); }
   else if (a === 'folder') call('open_folder');
   else if (a === 'file') { const n = await call('send_file'); if (n) toast(`Отправляю на телефон: ${n}`); }
@@ -267,6 +330,14 @@ document.addEventListener('click', async (e) => {
   }
 });
 $('#scrim').addEventListener('click', closeModal);
+// перетаскивание файлов в окно: подсказка во всё окно, сам файл забирает Phenix (window.py → _on_drop)
+let dragN = 0;
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+const dropUi = (on) => { $('#drop').classList.toggle('on', on); if (on) { $('#drop .di').innerHTML = svg(I.up, 36); $('#dropSub').textContent = L.online ? `Файл уйдёт на ${L.phone.model || 'телефон'}` : 'Телефон не на связи — отправлю, когда подключится'; } };
+document.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); if (dragN++ === 0) dropUi(true); });
+document.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+document.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; if (--dragN <= 0) { dragN = 0; dropUi(false); } });
+document.addEventListener('drop', (e) => { dragN = 0; dropUi(false); if (hasFiles(e)) e.preventDefault(); });
 $('#toast').addEventListener('click', () => { L.view = 'phone'; render(); });
 // нажатия по экрану телефона → касания на телефоне
 document.addEventListener('mouseup', (e) => {
@@ -288,12 +359,15 @@ window.phenix = {
     else if (type === 'mirror') { L.mirror = d; L.mirrorOn = true; const img = $('#mirror'); if (img) img.src = d; else if (L.view === 'phone') render(); }
     else if (type === 'show') { L.view = d.view || L.view; render(); }
     else if (type === 'pair') showPair(d);
+    else if (type === 'drop_result') toast(d.n ? (d.n === 1 ? `Отправляю на телефон: ${d.name}` : `Отправляю на телефон файлов: ${d.n}`) : 'Папки не отправляются — перетащите сами файлы');
+    else if (type === 'island_style') { L.istyle = d.style; panel(); }
+    else if (type === 'island_mode') { L.island = d.mode; panel(); }
     else if (type === 'audio') { L.audio = d; if (L.view === 'phone') render(); }
     else if (type === 'paired') { if (pairOpen) closeModal(); toast('Телефон подключён'); }
   }
 };
 applyTheme(); render();
-window.addEventListener('pywebviewready', async () => { call('ready'); call('audio').then((d) => { if (d) L.audio = d; }); const v = await call('island_mode'); if (v) { L.island = v; panel(); } });
+window.addEventListener('pywebviewready', async () => { call('ready'); call('audio').then((d) => { if (d) L.audio = d; }); const v = await call('island_mode'); if (v) L.island = v; const st = await call('island_style'); if (st) L.istyle = st; panel(); });
 </script>
 </body>
 </html>
