@@ -2,7 +2,7 @@
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
 const N = window.Native || { cmd: () => '', pickFile() {}, sendClip() {}, pair() {}, openFile() {}, vibrate() {}, orient() {}, keepOn() {}, ready() {},
-  screen() {}, screenSeq: () => 0, input() {}, media() {}, mediaState() {}, accessOpen() {}, appInfo() {}, padUpload() {}, padPlay() {}, padStop() {}, padMonitor() {}, padHas() {}, online: () => false, island() {}, islandMode() {}, islandState() {} };
+  screen() {}, screenSeq: () => 0, input() {}, media() {}, mediaState() {}, accessOpen() {}, appInfo() {}, padUpload() {}, padPlay() {}, padStop() {}, padMonitor() {}, padHas() {}, audioDevs() {}, audioSet() {}, pairCode() {}, online: () => false, island() {}, islandMode() {}, islandState() {} };
 const vib = (ms) => { try { N.vibrate(ms); } catch (e) {} };
 
 // ---------- настройки (сохраняются) ----------
@@ -112,7 +112,7 @@ let lastView = null;
 function render() {
   if (!L.online && ['home', 'files', 'remote'].includes(L.view)) L.view = 'setup';
   if (L.online && L.view === 'setup') L.view = 'home';
-  const html = { setup: vSetup, home: vHome, files: vFiles, remote: vRemote, design: vDesign }[L.view]();
+  const html = { setup: vSetup, home: vHome, files: vFiles, remote: vRemote, design: vDesign, code: vCode }[L.view]();
   const anim = lastView !== L.view; lastView = L.view;   // анимация появления — только при смене раздела
   $('#app').innerHTML = `<div class="view" style="${anim ? '' : 'animation:none'}">${html}</div>`;
   dock(); islandIdle(); live(true);
@@ -136,10 +136,40 @@ const designGroups = (full) => {
 };
 
 function vSetup() {
-  return `<h1>${L.paired ? 'Ищу компьютер…' : 'Подключите компьютер'}</h1>
-  <p class="hint" style="font-size:15px">${L.paired ? 'Проверьте, что Phenix запущен на компьютере — значок у часов. Всё остальное появится, как только связь восстановится.' : 'Установите Phenix на компьютер и отсканируйте QR-код. Управление появится после подключения.'}</p>
-  <button class="btn pri spring press" data-act="pair">${L.paired ? 'Подключить заново (QR)' : 'Сканировать QR-код'}</button>
+  if (L.paired && L.notPaired) return `<h1>Компьютер не узнаёт телефон</h1>
+  <p class="hint" style="font-size:15px">На компьютере этот телефон удалили из подключённых. Откройте Phenix на ПК → «Подключить телефон» и отсканируйте QR или введите код.</p>
+  <button class="btn pri spring press" data-act="pair">Сканировать QR-код</button>
+  <button class="btn spring press" data-act="code">Ввести код</button>
   <div class="label">Оформление</div>${designGroups(false)}`;
+  return `<h1>${L.paired ? 'Ищу компьютер…' : 'Подключите компьютер'}</h1>
+  <p class="hint" style="font-size:15px">${L.paired ? 'Телефон и компьютер помнят друг друга — связь вернётся сама, как только оба будут в одной сети Wi‑Fi. Проверьте, что Phenix запущен на компьютере (значок у часов).' : 'Установите Phenix на компьютер и отсканируйте QR-код. Управление появится после подключения.'}</p>
+  <button class="btn pri spring press" data-act="pair">${L.paired ? 'Подключить заново (QR)' : 'Сканировать QR-код'}</button>
+  <button class="btn spring press" data-act="code">Ввести код</button>
+  <div class="label">Оформление</div>${designGroups(false)}`;
+}
+
+// ---------- вход по коду ----------
+const CODE = { val: '', msg: '', busy: false, bad: false };
+function vCode() {
+  return `<h1>Вход по коду</h1>
+  <p class="hint" style="font-size:15px">На компьютере откройте Phenix → «Подключить телефон»: рядом с QR-кодом показан код из 6 цифр. Телефон и компьютер должны быть в одной сети Wi‑Fi.</p>
+  <input id="pcode" class="codein" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" value="${CODE.val}" aria-label="Код из 6 цифр" ${CODE.busy ? 'disabled' : ''}>
+  <button class="btn pri spring press" data-act="codego" ${CODE.busy ? 'disabled' : ''}>${CODE.busy ? 'Подключаюсь…' : 'Подключить'}</button>
+  <p class="hint" id="codeMsg" role="status" style="${CODE.bad ? 'color:var(--red,#FF5A5F)' : ''}">${CODE.msg}</p>
+  <button class="btn spring press" data-act="codeback" style="background:transparent;color:var(--sub)">Назад</button>`;
+}
+const fmtCode = (v) => { const d = v.replace(/\D/g, '').slice(0, 6); return d.length > 3 ? d.slice(0, 3) + ' ' + d.slice(3) : d; };
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'pcode') return;
+  const f = fmtCode(e.target.value); if (f !== e.target.value) e.target.value = f;
+  CODE.val = f; CODE.bad = false;
+  if (f.length === 7 && !CODE.busy) codeGo();      // все 6 цифр — подключаемся сразу
+});
+function codeGo() {
+  const d = CODE.val.replace(/\D/g, '');
+  if (d.length !== 6) { CODE.msg = 'Введите все 6 цифр'; CODE.bad = true; return render(); }
+  CODE.busy = true; CODE.bad = false; CODE.msg = 'Ищу компьютер в сети…'; render(); vib(10);
+  N.pairCode ? N.pairCode(d) : setTimeout(() => window.phenix.emit('pair_code', { ok: false, err: 'Обновите приложение' }), 300);
 }
 
 function ring(k, i) {
@@ -178,6 +208,8 @@ const REMOTE = [
   { id: 'restart', name: 'Перезагрузить', hint: 'Удерживайте 1 секунду', ic: I.restart, hold: 1 },
   { id: 'shutdown', name: 'Выключить', hint: 'Удерживайте 1 секунду', ic: I.power, hold: 1 }
 ];
+const MKEYS = [['prev', 'Предыдущий трек', 'M6 6v12M18 6l-9 6 9 6z'], ['play', 'Пауза или воспроизведение', 'M7 5l10 7-10 7zM19 5v14'], ['next', 'Следующий трек', 'M18 6v12M6 6l9 6-9 6z'],
+  ['voldown', 'Тише', 'M4 9h4l5-4v14l-5-4H4zM16 12h5'], ['mute', 'Без звука', 'M4 9h4l5-4v14l-5-4H4zM16 9l5 6M21 9l-5 6'], ['volup', 'Громче', 'M4 9h4l5-4v14l-5-4H4zM16 12h5M18.5 9.5v5']];
 function vRemote() {
   const op = L.op;
   const steps = !op ? '' : (op.kind === 'restart'
@@ -191,6 +223,9 @@ function vRemote() {
     <span><b style="display:block;font-size:16px">${r.name}</b><span style="font-size:12px;color:var(--sub)">${r.hint}</span></span></button>`).join('')}</div>
   ${op ? `<div class="card" style="display:flex;flex-direction:column;gap:12px" role="status"><b>${op.kind === 'restart' ? 'Перезагрузка компьютера' : 'Выключение компьютера'}</b>${steps}</div>` : ''}
   <button class="btn spring press" data-act="cancel" style="color:var(--sub)">Отменить выключение</button>
+  <div class="card" style="display:flex;flex-direction:column;gap:12px"><b style="font-size:16px">Музыка и громкость компьютера</b>
+   <div class="keys">${MKEYS.map(([k, n, ic]) => `<button class="spring press" data-key="${k}" aria-label="${n}">${svg(ic, 22)}</button>`).join('')}</div>
+   <span class="hint" style="margin:0">Работает в любом плеере, браузере, YouTube и Spotify на ПК</span></div>
   <h2 style="margin:10px 0 0;font-size:20px">Компьютер и телефон</h2>
   <button class="navcard spring press" data-act="pcscreen"><span class="fic">${svg(I.monitor)}</span><span style="flex:1"><b style="display:block;font-size:15px">Экран компьютера</b><span class="hint" style="margin:0">Смотреть и управлять пальцем</span></span></button>
   ${[['cam', 'Камера для ПК', 'В программах выберите «Phenix Camera»', I.cam], ['mic', 'Микрофон для ПК', 'В программах выберите «CABLE Output»', I.mic], ['mirror', 'Мой экран на ПК', 'Экран телефона в окне Phenix на компьютере', I.phone]]
@@ -213,6 +248,7 @@ function vDesign() {
   </div>
   ${designGroups(true)}
   <button class="navcard spring press" data-act="standby"><span class="fic">${svg(I.standby)}</span><span><b style="display:block">Режим StandBy</b><span class="hint" style="margin:0">Шаблоны, фото, защита от выгорания</span></span></button>
+  <button class="navcard spring press" data-act="code"><span class="fic">${svg(I.qr)}</span><span><b style="display:block">Подключить по коду</b><span class="hint" style="margin:0">6 цифр с экрана Phenix на компьютере</span></span></button>
   <button class="navcard spring press" data-act="pair"><span class="fic">${svg(I.qr)}</span><span><b style="display:block">Подключить другой компьютер</b><span class="hint" style="margin:0">Сканировать новый QR-код</span></span></button>
   <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub)">Сбросить оформление</button>`;
 }
@@ -254,8 +290,9 @@ function live(force) {
 
 // ---------- нажатия ----------
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-cmd],[data-media]');
+  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-cmd],[data-media],[data-key]');
   if (!t) return;
+  if (t.dataset.key) { if (!L.online) return island('Компьютер не на связи'); vib(8); N.input(JSON.stringify({ k: 'key', key: t.dataset.key })); return; }
   if (t.dataset.go) return go(t.dataset.go);
   if (t.dataset.set) { S[t.dataset.set] = JSON.parse(t.dataset.val); save(); applyTheme(); vib(6); return render(); }
   if (t.dataset.pick != null) return picker(+t.dataset.pick);
@@ -271,6 +308,9 @@ document.addEventListener('click', (e) => {
   if (t.dataset.media) { const k = t.dataset.media, on = !L.media[k]; vib(10); N.media(k, on); if (!on) { L.media[k] = false; render(); } return; }
   const a = t.dataset.act;
   if (a === 'pair') N.pair();
+  else if (a === 'code') { Object.assign(CODE, { val: '', msg: '', busy: false, bad: false }); go('code'); setTimeout(() => { const i = $('#pcode'); if (i) i.focus(); }, 350); }
+  else if (a === 'codego') codeGo();
+  else if (a === 'codeback') go(L.online ? 'design' : 'setup');
   else if (a === 'pickbig') picker('big');
   else if (a === 'file') N.pickFile();
   else if (a === 'clip') { N.sendClip(''); island('Буфер обмена отправлен на ПК'); }
@@ -311,12 +351,13 @@ window.phenix = {
     else if (type === 'status') {
       const was = L.online; L.online = !!d.online; if (d.host) L.host = d.host;
       if (d.json) L.m = JSON.parse(d.json);
-      if (L.online) L.paired = true;
+      if (L.online) { L.paired = true; L.notPaired = false; }
       if (was !== L.online) { render(); island(L.online ? L.host + ' на связи' : 'Компьютер отключился'); }
       else live(); islandIdle();
       Standby.update && Standby.update(L);
     }
-    else if (type === 'paired') { L.paired = true; render(); }
+    else if (type === 'paired') { L.paired = true; L.notPaired = false; render(); }
+    else if (type === 'link') { const np = d.err === 'notpaired'; if (np !== !!L.notPaired) { L.notPaired = np; if (!L.online) render(); } }
     else if (type === 'clip') { L.clip = d.text; const ta = $('#clipText'); if (ta) ta.value = d.text; island('Буфер с ПК получен'); }
     else if (type === 'file') {
       L.files.unshift({ name: d.name, size: d.size || 0, path: d.path, from: d.from || 'с компьютера' });
@@ -342,7 +383,13 @@ window.phenix = {
     else if (type === 'open') { if (d.view === 'pcscreen' && L.online) PcScreen.open(ctx); }
     else if (type === 'cam' && d.err) island('Камера: ' + d.err, 4500);
     else if (type === 'mic' && d.err) island(d.err, 5000);
-    else if (type === 'pad_has' || type === 'pad_err') Soundpad.event(type, d);
+    else if (type === 'pad_has' || type === 'pad_err' || type === 'audio_devs') Soundpad.event(type, d);
+    else if (type === 'pair_code') {
+      CODE.busy = false;
+      if (d.ok) { CODE.msg = ''; L.paired = true; go(L.online ? 'home' : 'setup'); island('Код принят — подключаюсь', 3000); }
+      else { CODE.msg = d.err || 'Не получилось'; CODE.bad = true; vib(30); if (L.view === 'code') render(); }
+    }
+    else if (type === 'back' && L.view === 'code') go(L.online ? 'design' : 'setup');
     else if (type === 'back') { if (PcScreen.isOpen()) PcScreen.close(); else if (Standby.isOpen()) Standby.close(); else if (Soundpad.isOpen()) Soundpad.close(); else if (L.view !== 'home' && L.online) go('home'); else N.exit && N.exit(); }
   }
 };

@@ -119,6 +119,13 @@ namespace PhenixSetup
             try { return File.Exists(f) && File.GetLastWriteTime(f) >= notBefore ? File.ReadAllText(f).Trim() : null; } catch { return null; }
         }
 
+        /// <summary>Код из 6 цифр для входа без камеры (pair-pin.txt рядом с pair-code.txt). null — пока нет.</summary>
+        public static string PairPin(DateTime notBefore)
+        {
+            var f = Path.Combine(UserData, "pair-pin.txt");
+            try { var t = File.Exists(f) && File.GetLastWriteTime(f) >= notBefore ? File.ReadAllText(f).Trim() : null; return t?.Length == 6 ? t[..3] + " " + t[3..] : null; } catch { return null; }
+        }
+
         static JsonElement? ReadState()
         {
             try { return JsonDocument.Parse(File.ReadAllText(Path.Combine(UserData, "state.json"))).RootElement.Clone(); } catch { return null; }

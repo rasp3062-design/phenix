@@ -1,5 +1,5 @@
 """Phenix на ПК: звук (микрофон телефона и саундпад → виртуальный микрофон), экран (кадры для телефона) и ввод (мышь и клавиатура с телефона)."""
-import io, sys, threading, time, wave
+import io, json, sys, threading, time, wave
 from pathlib import Path
 
 try:
@@ -11,54 +11,147 @@ except Exception:   # без звуковых модулей остальной 
 RATE = 48000
 
 
+CFG = Path.home() / ".phenix" / "audio.json"
+
+
+class Out:
+    """Один поток вывода в устройство. У каждого свои позиции звуков: устройства тикают с разной скоростью."""
+
+    def __init__(self, mixer, candidates, mic):
+        """candidates — то же устройство в разных звуковых системах Windows: пробуем по очереди."""
+        self.m, self.mic = mixer, mic
+        self.pads = {}                  # id → [samples float32, позиция, громкость, по кругу]
+        self.stream, err = None, None
+        for dev, api in candidates:
+            extra = sd.WasapiSettings(auto_convert=True) if api == "Windows WASAPI" else None   # WASAPI: сам подстроит частоту
+            for ch in (1, 2):           # некоторые устройства не умеют моно
+                try:
+                    st = sd.OutputStream(device=dev, samplerate=RATE, channels=ch, dtype="float32", blocksize=480, callback=self._cb, extra_settings=extra)
+                    self.ch = ch; st.start(); self.stream, self.dev = st, dev; return
+                except Exception as e:
+                    err = e
+                    try: st.close()
+                    except Exception: pass
+        raise OSError(f"устройство недоступно: {err}")
+
+    def _cb(self, outdata, frames, t, status):
+        out = self.m._mix(self, frames)
+        for c in range(self.ch): outdata[:, c] = out
+
+    def close(self):
+        try: self.stream.stop(); self.stream.close()
+        except Exception: pass
+
+
 class Mixer:
-    """Один поток вывода в виртуальный микрофон VB-CABLE: смешивает голос с телефона и звуки саундпада."""
+    """Голос с телефона и звуки саундпада → выбранное устройство (виртуальный микрофон VB-CABLE, наушники, колонки…)
+    и, по желанию, ещё в несколько устройств, чтобы слышать звуки самому."""
 
     def __init__(self):
         self.lock = threading.Lock()
         self.mic = bytearray()          # PCM16 с телефона
-        self.pads = {}                  # id → [samples float32, позиция, громкость, по кругу]
         self.cache = {}                 # id → samples
-        self.monitor = False            # звуки саундпада ещё и в колонки
-        self.stream = self.speakers = None
-        self.device = None
+        self.main = None                # Out основного устройства
+        self.extra = {}                 # имя → Out «слышать также в»
+        try: self.cfg = {"out": None, "mon": [], "gain": 100} | json.loads(CFG.read_text(encoding="utf-8"))
+        except Exception: self.cfg = {"out": None, "mon": [], "gain": 100}   # out None — сам ищет VB-CABLE
+
+    # ---------- устройства ----------
+    APIS = ("Windows WASAPI", "Windows DirectSound", "MME")   # WASAPI — полные имена и несколько потоков сразу
+
+    def _api(self):
+        apis = [a["name"] for a in sd.query_hostapis()]
+        for want in self.APIS:
+            if want in apis: return apis.index(want)
+        return sd.default.hostapi
+
+    def _candidates(self, name):
+        """Индексы устройства с этим именем в разных звуковых системах (в MME имя обрезано до 31 знака)."""
+        apis = [a["name"] for a in sd.query_hostapis()]; devs = sd.query_devices(); res = []
+        for want in self.APIS:
+            if want not in apis: continue
+            api = apis.index(want)
+            if name == "":
+                i = sd.query_hostapis(api)["default_output_device"]
+                if i >= 0: res.append((i, want))
+                continue
+            for i, d in enumerate(devs):
+                if d["hostapi"] == api and d["max_output_channels"] > 0 and (d["name"] == name or (want == "MME" and len(d["name"]) >= 20 and name.startswith(d["name"]))):
+                    res.append((i, want)); break
+        return res
+
+    def _outputs(self):
+        api = self._api(); seen = {}
+        for i, d in enumerate(sd.query_devices()):
+            n = d["name"]
+            if any(x in n for x in ("Primary Sound", "Первичный звуковой", "Sound Mapper", "Переназначение звуковых")): continue   # это «по умолчанию»
+            if d["hostapi"] == api and d["max_output_channels"] > 0 and n not in seen: seen[n] = i
+        return seen
 
     def find_cable(self):
         if not sd: return None
-        for i, d in enumerate(sd.query_devices()):
-            if "CABLE Input" in d["name"] and d["max_output_channels"] > 0:
-                return i
-        return None
+        return next((n for n in self._outputs() if "CABLE Input" in n), None)
+
+    def devices(self):
+        """Список для выбора в окне ПК и на телефоне."""
+        if not sd: return {"list": [], "out": None, "mon": [], "err": "нет звуковых модулей"}
+        try: outs = list(self._outputs())
+        except Exception as e: return {"list": [], "out": None, "mon": [], "err": str(e)}
+        cable = next((n for n in outs if "CABLE Input" in n), None)
+        cur = self.cfg["out"] if self.cfg["out"] is not None else cable
+        return {"list": outs, "out": cur, "mon": [m for m in self.cfg["mon"] if m == "" or m in outs], "cable": cable, "gain": self.cfg["gain"]}
+
+    def configure(self, out=None, mon=None, gain=None):
+        """out — главное устройство (туда идёт и голос с телефона), mon — где ещё слышать звуки саундпада."""
+        if out is not None: self.cfg["out"] = str(out)
+        if mon is not None: self.cfg["mon"] = [str(m) for m in mon if str(m) != self.cfg.get("out")][:4]
+        if gain is not None: self.cfg["gain"] = max(0, min(200, int(gain)))
+        try: CFG.write_text(json.dumps(self.cfg, ensure_ascii=False), encoding="utf-8")
+        except OSError: pass
+        self.close()                    # потоки откроются заново уже в новые устройства
+        return self.devices()
+
+    @property
+    def monitor(self): return bool(self.cfg["mon"])
+
+    @monitor.setter
+    def monitor(self, on):              # старый переключатель «слышать в колонках ПК» с телефона
+        if bool(on) != self.monitor: self.configure(mon=[""] if on else [])
 
     def ensure(self):
-        if self.stream or not sd: return self.stream is not None
-        self.device = self.find_cable()
-        if self.device is None: return False
-        self.stream = sd.OutputStream(device=self.device, samplerate=RATE, channels=1, dtype="float32", blocksize=480, callback=self._cb)
-        self.stream.start()
+        if self.main or not sd: return self.main is not None
+        out = self.cfg["out"]
+        name = self.find_cable() if out is None else out
+        if name is None: return False
+        try: self.main = Out(self, self._candidates(name), True)
+        except Exception: return False
         return True
 
-    def _mix(self, n, with_mic):
+    def _ensure_extra(self):
+        for name in self.cfg["mon"]:
+            if name in self.extra: continue
+            try: self.extra[name] = Out(self, self._candidates(name), False)
+            except Exception: pass
+
+    # ---------- смешивание ----------
+    def _mix(self, o, n):
         out = np.zeros(n, dtype=np.float32)
         with self.lock:
-            if with_mic and self.mic:
+            if o.mic and self.mic:
                 take = min(len(self.mic), n * 2)
-                out[:take // 2] += np.frombuffer(bytes(self.mic[:take]), dtype=np.int16).astype(np.float32) / 32768
+                out[:take // 2] += np.frombuffer(bytes(self.mic[:take]), dtype=np.int16).astype(np.float32) / 32768 * (self.cfg["gain"] / 100)
                 del self.mic[:take]
                 if len(self.mic) > RATE * 2: del self.mic[:len(self.mic) - RATE]   # не копим задержку больше ~0,5 с
-            for pid in list(self.pads):
-                s, pos, vol, loop = self.pads[pid]
+            for pid in list(o.pads):
+                s, pos, vol, loop = o.pads[pid]
                 chunk = s[pos:pos + n]
                 out[:len(chunk)] += chunk * vol
                 pos += len(chunk)
                 if pos >= len(s):
                     if loop: pos = 0
-                    else: del self.pads[pid]; continue
-                self.pads[pid][1] = pos
+                    else: del o.pads[pid]; continue
+                o.pads[pid][1] = pos
         return np.clip(out, -1, 1)
-
-    def _cb(self, outdata, frames, t, status):
-        outdata[:, 0] = self._mix(frames, True)
 
     # голос с телефона
     def mic_pcm(self, data):
@@ -76,23 +169,25 @@ class Mixer:
 
     def play(self, pid, vol=1.0, loop=False):
         if pid not in self.cache: return "нет звука на ПК — повторите загрузку"
-        if not self.ensure(): return "драйвер микрофона VB-CABLE не установлен"
-        with self.lock: self.pads[pid] = [self.cache[pid], 0, float(vol), bool(loop)]
-        if self.monitor and sd:
-            try: sd.play(self.cache[pid] * float(vol), RATE)
-            except Exception: pass
+        ok = self.ensure(); self._ensure_extra()
+        outs = ([self.main] if ok else []) + list(self.extra.values())
+        if not outs:
+            return "выбранное устройство вывода недоступно" if self.cfg["out"] else "драйвер микрофона VB-CABLE не установлен"
+        with self.lock:
+            for o in outs: o.pads[pid] = [self.cache[pid], 0, float(vol), bool(loop)]
         return ""
 
     def stop(self, pid=None):
         with self.lock:
-            if pid: self.pads.pop(pid, None)
-            else: self.pads.clear()
-        if self.monitor and sd:
-            try: sd.stop()
-            except Exception: pass
+            for o in [self.main, *self.extra.values()]:
+                if not o: continue
+                if pid: o.pads.pop(pid, None)
+                else: o.pads.clear()
 
     def close(self):
-        if self.stream: self.stream.stop(); self.stream.close(); self.stream = None
+        outs = [self.main, *self.extra.values()]; self.main = None; self.extra = {}
+        for o in outs:
+            if o: o.close()
 
 
 # ---------- экран ----------
@@ -148,7 +243,9 @@ if sys.platform == "win32":
     def _key(vk=0, scan=0, flags=0):
         i = INPUT(); i.type = INPUT_KEYBOARD; i.u.ki = KEYBDINPUT(vk, scan, flags, 0, 0); return i
 
-    VK = {"enter": 0x0D, "backspace": 0x08, "tab": 0x09, "esc": 0x1B, "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "win": 0x5B, "delete": 0x2E}
+    VK = {"enter": 0x0D, "backspace": 0x08, "tab": 0x09, "esc": 0x1B, "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "win": 0x5B, "delete": 0x2E,
+          # медиа и громкость ПК — работают в любом плеере, браузере и Spotify
+          "play": 0xB3, "next": 0xB0, "prev": 0xB1, "mute": 0xAD, "voldown": 0xAE, "volup": 0xAF}
 
     def handle_input(m, screen):
         """x, y — доли экрана от 0 до 1 (так телефону не нужно знать разрешение ПК)."""

@@ -41,7 +41,12 @@ class MainActivity : AppCompatActivity() {
     private val scanQr = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val pairing = r.data?.getStringExtra("pairing") ?: return@registerForActivityResult
         if (r.resultCode != Activity.RESULT_OK) return@registerForActivityResult
-        prefs.edit().putString("pairing", pairing).apply()
+        applyPairing(pairing)
+    }
+
+    /** Данные сопряжения (из QR или по коду): сохранить, подключиться и показать анимацию. */
+    private fun applyPairing(pairing: String) {
+        prefs.edit().putString("pairing", pairing).remove("last_host").apply()   // адрес старого ПК больше не нужен
         SyncService.start(this); SyncService.reconnect()
         emit("paired", JSONObject())
         // Зелёная рамка с краёв к центру → кольцо → галочка «Подключение успешно»
@@ -52,6 +57,7 @@ class MainActivity : AppCompatActivity() {
             v.startScan()
             v.postDelayed({ if (v.waiting) v.fail() }, 20_000)
         }
+        Island.refresh(this)
     }
     private val pickToSend = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         uris.forEach { u ->
@@ -209,6 +215,18 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface fun cmd(a: String): String = SyncService.command(a)
         @JavascriptInterface fun pickFile() = runOnUiThread { pickToSend.launch("*/*") }
         @JavascriptInterface fun pair() = runOnUiThread { scanQr.launch(Intent(this@MainActivity, QrScanActivity::class.java)) }
+        /** Вход по коду из 6 цифр с экрана Phenix на ПК. Ответ — событие pair_code. */
+        @JavascriptInterface fun pairCode(code: String) {
+            val digits = code.filter { it.isDigit() }
+            if (digits.length != 6) { emit("pair_code", JSONObject().put("ok", false).put("err", "Нужно 6 цифр")); return }
+            Thread {
+                val res = runCatching { pairByCode(this@MainActivity, digits) }
+                runOnUiThread {
+                    res.onSuccess { applyPairing(it); emit("pair_code", JSONObject().put("ok", true)) }
+                        .onFailure { emit("pair_code", JSONObject().put("ok", false).put("err", it.message ?: "Не получилось подключиться")) }
+                }
+            }.start()
+        }
         @JavascriptInterface fun sendClip(text: String) = runOnUiThread {
             val t = text.ifEmpty {
                 getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString() ?: ""
@@ -258,6 +276,9 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface fun padStop(id: String) = SyncService.json(JSONObject().put("t", "pad_stop").apply { if (id.isNotEmpty()) put("id", id) })
         @JavascriptInterface fun padMonitor(on: Boolean) = SyncService.json(JSONObject().put("t", "pad_monitor").put("on", on))
         @JavascriptInterface fun padHas() = SyncService.json(JSONObject().put("t", "pad_has"))
+        /** Устройства вывода звука на ПК; ответ придёт событием audio_devs. */
+        @JavascriptInterface fun audioDevs() = SyncService.json(JSONObject().put("t", "audio_devs"))
+        @JavascriptInterface fun audioSet(json: String) = SyncService.json(JSONObject(json).put("t", "audio_set"))
         // ---------- остров поверх всех приложений ----------
         @JavascriptInterface fun island(on: Boolean) = islandMode(if (on) "auto" else "off")
         /** auto · system (HyperOS) · own (Phenix) · both · off */

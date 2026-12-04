@@ -256,7 +256,8 @@ namespace PhenixSetup
             var status = new TextBlock { Text = "Запускаю Phenix…", FontSize = 13, Foreground = Ui.Sub };
             var statusRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 18, 0, 0) };
             statusRow.Children.Add(dot); statusRow.Children.Add(status);
-            s.Children.Add(frameBox); s.Children.Add(statusRow);
+            var pin = new TextBlock { FontSize = 13, Foreground = Ui.Sub, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
+            s.Children.Add(frameBox); s.Children.Add(pin); s.Children.Add(statusRow);
             var done = Ui.Button("Готово", Close); done.Visibility = Visibility.Collapsed;
             Show(s, done, Ui.Link("Подключу позже", Close));
 
@@ -267,7 +268,19 @@ namespace PhenixSetup
                 if (code == null)
                 {
                     code = Engine.PairCode(launched);
-                    if (code != null) { img.Source = Qr(code); status.Text = "Жду телефон"; }
+                    if (code != null)
+                    {
+                        img.Source = Qr(code); status.Text = "Жду телефон";
+                        var p = Engine.PairPin(launched);
+                        if (p != null)
+                        {
+                            pin.Inlines.Clear();
+                            pin.Inlines.Add(new System.Windows.Documents.Run("Без камеры: «Ввести код» в приложении (в той же сети Wi‑Fi)
+"));
+                            pin.Inlines.Add(new System.Windows.Documents.Run(p) { FontSize = 26, FontWeight = FontWeights.Bold, Foreground = Ui.Text });
+                            pin.Visibility = Visibility.Visible;
+                        }
+                    }
                     else if ((DateTime.Now - waitStart).TotalSeconds > 30)
                     {
                         timer.Stop(); dot.BeginAnimation(OpacityProperty, null); dot.Background = Ui.Br("#FFC56B");

@@ -51,6 +51,12 @@ else:
           "room": b64(secrets.token_bytes(16)), "peer": None, "psk": None}
     save(ST)
 SK = ed25519.Ed25519PrivateKey.from_private_bytes(unb(ST["sk"]))
+
+def peers():
+    """Все запомненные телефоны. Раньше хранился один («peer») — переносим его в список."""
+    lst = ST.get("peers")
+    if lst is None: lst = ST["peers"] = [ST["peer"]] if ST.get("peer") else []
+    return lst
 ROOMB = unb(ST["room"])
 
 DELAY = 15
@@ -140,6 +146,8 @@ class App:
         self.push("online", {"online": bool(self.sess), "model": self.phone.get("model")})
         if self.phone: self.push("phone", self.phone)
         self.push_files()
+        if not peers() and ST.get("psk"):   # телефон ещё не подключён — сразу показываем QR и код
+            self.push("pair", dict(PAIR_INFO) if PAIR_INFO and time.time() < CODE["until"] else pair(show=False))
 
     def push_files(self):
         def info(p, src):
@@ -152,8 +160,19 @@ class App:
         import shutil
         shutil.copy(path, unique(OUTBOX, Path(path).name))   # цикл отправки сам заберёт файл из outbox
 
-    def send_clip(self): self.send_json({"t": "clip", "text": pyperclip.paste()[:20000]})
-    def pair_qr(self): pair()
+    def send_clip(self): self.send_json({"t": "clip", "text": paste()[:20000]})
+    def pair_qr(self): return pair(show=False)
+    def audio(self): return MIX.devices()
+    def audio_set(self, out=None, mon=None, gain=None):
+        d = MIX.configure(out, mon, gain)
+        self.send_json({"t": "audio_devs", **d})   # телефон тоже видит новый выбор
+        return d
+    def forget_phones(self):
+        """Забыть все телефоны: подключиться снова можно будет только по новому QR или коду."""
+        ST["peers"], ST["peer"] = [], None; save(ST)
+        s = self.sess
+        if s and self.loop and isinstance(s.ch, TCP): self.loop.call_soon_threadsafe(s.ch.w.close)   # рвём текущую связь
+        return pair(show=False)
     def open_folder(self):
         if OS == "Windows": os.startfile(ROOT)
     def open_file(self, path):
@@ -195,17 +214,20 @@ class Session:
         p = s.b.decrypt(n.to_bytes(12, "big"), c, None)
         return p[:1], p[1:]
 
-async def handshake(ch, wait=10):
+async def handshake(ch, wait=10, first=None):
     ST.update(json.loads(STF.read_text()))  # код сопряжения мог создать другой запуск Phenix
-    m = await asyncio.wait_for(ch.recv(), wait)
+    m = first if first is not None else await asyncio.wait_for(ch.recv(), wait)
     if m[:1] != b"H" or len(m) < 129: raise ValueError("bad hello")
     ep, sp, sig, mac = m[1:33], m[33:65], m[65:129], m[129:161]
-    if ST["peer"]:
-        if not hmac.compare_digest(sp, unb(ST["peer"])): raise PermissionError("чужое устройство")
-    elif not ST["psk"] or not hmac.compare_digest(mac, hmac.new(unb(ST["psk"]), sp + ep, "sha256").digest()):
-        raise PermissionError("не пройдено сопряжение")
+    known = any(hmac.compare_digest(sp, unb(x)) for x in peers())   # телефон уже знаком — пускаем без кода
+    if not known and (not ST.get("psk") or not hmac.compare_digest(mac, hmac.new(unb(ST["psk"]), sp + ep, "sha256").digest())):
+        try: await ch.send(b"R")   # телефон узнает, что его тут не помнят, и подскажет подключиться заново
+        except Exception: pass
+        raise PermissionError("телефон не сопряжён")
     ed25519.Ed25519PublicKey.from_public_bytes(sp).verify(sig, b"phenix1P" + ep + ROOMB)
-    if not ST["peer"]: ST["peer"], ST["psk"] = b64(sp), None; save(ST)  # код одноразовый
+    if not known:   # новый телефон: запоминаем навсегда, старые не забываем
+        ST["peers"] = (peers() + [b64(sp)])[-8:]; ST["peer"], ST["psk"] = b64(sp), None; save(ST)   # код одноразовый
+        CODE.update(code=None, until=0); APP.push("paired", {})
     e = x25519.X25519PrivateKey.generate(); myep = pub(e)
     await ch.send(b"H" + myep + pub(SK) + SK.sign(b"phenix1C" + myep + ROOMB))
     shared = e.exchange(x25519.X25519PublicKey.from_public_bytes(ep))
@@ -244,7 +266,14 @@ def _temp():
     except Exception: pass
     return None
 
+_STATUS = {"t": 0.0, "v": None}
+
 def status():
+    """Показатели ПК. Нужны и окну, и телефону — считаем не чаще раза в 1,5 с (иначе портится замер скорости сети)."""
+    if _STATUS["v"] and time.time() - _STATUS["t"] < 1.5: return _STATUS["v"]
+    _STATUS["v"] = _status(); _STATUS["t"] = time.time(); return _STATUS["v"]
+
+def _status():
     b = psutil.sensors_battery(); g = _gpu()
     return {"t": "status", "host": platform.node(), "cpu": psutil.cpu_percent(), "ram": psutil.virtual_memory().percent,
             "ramTotal": round(psutil.virtual_memory().total / 2**30), "disk": psutil.disk_usage(Path.home().anchor).percent,
@@ -253,6 +282,11 @@ def status():
             "bat": b and round(b.percent), "plugged": bool(b and b.power_plugged), "batLeft": b and b.secsleft if b and b.secsleft and b.secsleft > 0 else None}
 
 J = lambda o: json.dumps(o).encode()
+
+def paste():
+    """Буфер обмена; если его держит другая программа — пусто, а не обрыв связи."""
+    try: return pyperclip.paste() or ""
+    except Exception: return ""
 
 async def command(sess, m):
     cid, a = str(m.get("id", ""))[:40], m.get("a")
@@ -292,7 +326,7 @@ async def serve(sess):
         MIX.mic.clear(); MIX.stop()
 
 async def _serve(sess):
-    last = {"clip": pyperclip.paste()}
+    last = {"clip": paste()}
     await sess.send(b"J", J({"t": "hello", "host": platform.node(), "boot": psutil.boot_time()}))
     p = ST.get("pending")
     if p and psutil.boot_time() > p["boot"] + 1:  # мы уже после перезагрузки: сообщаем, что команда выполнена
@@ -311,93 +345,114 @@ async def _serve(sess):
     async def listen():
         nonlocal screen_task
         f = None; fname = ""; fsize = fgot = 0; fshown = -1
-        while True:
-            k, d = await asyncio.wait_for(sess.recv(), 30)
-            if k == b"B":
-                if f:
-                    f.write(d); fgot += len(d)
-                    pc = fgot * 20 // fsize if fsize else 0
-                    if pc != fshown and not fname.startswith("__pad__"):
-                        fshown = pc; APP.act("down", "Файл с телефона", fname, 8000, fgot / fsize if fsize else 0)
-                continue
-            if k == b"A":  # голос с микрофона телефона → виртуальный микрофон
-                MIX.mic_pcm(d); continue
-            if k == b"M":  # экран телефона → окно Phenix (не чаще ~15 кадров в секунду)
-                if time.time() - last_mirror[0] > 0.066:
-                    last_mirror[0] = time.time()
-                    APP.push("mirror", "data:image/jpeg;base64," + base64.b64encode(d).decode())
-                continue
-            if k == b"V":  # кадр камеры телефона (JPEG)
-                try: await asyncio.to_thread(CAM.frame, d)
-                except Exception as e: log(f"cam frame: {e}")
-                continue
-            m = json.loads(d); t = m.get("t")
-            if t == "ping":
-                continue
-            if t == "seen":  # телефон увидел «перезагрузка завершена»
-                if (ST.get("pending") or {}).get("id") == m.get("id"): ST["pending"] = None; save(ST)
-                continue
-            if t == "cmd":
-                await command(sess, m)
-                continue
-            if t == "cam_start":
-                try: CAM.start(m.get("w", 1280), m.get("h", 720)); await sess.send(b"J", J({"t": "cam", "on": True, "name": "Phenix Camera"})); APP.push("media", {"cam": True})
-                except Exception as e: await sess.send(b"J", J({"t": "cam", "on": False, "err": str(e)}))
-                continue
-            if t == "cam_stop":
-                CAM.stop(); await sess.send(b"J", J({"t": "cam", "on": False})); APP.push("media", {"cam": False})
-                continue
-            if t == "mic_start":
-                ok = MIX.ensure()
-                await sess.send(b"J", J({"t": "mic", "on": ok, "err": "" if ok else "На ПК нет драйвера микрофона VB-CABLE. Переустановите Phenix с галочкой «Драйвер микрофона»."}))
-                APP.push("media", {"mic": ok}); continue
-            if t == "mic_stop":
-                MIX.mic.clear(); APP.push("media", {"mic": False}); continue
-            if t == "mirror_start": APP.push("media", {"mirrorOn": True}); APP.ui.show("phone"); continue
-            if t == "mirror_stop": APP.push("media", {"mirrorOn": False, "mirror": None}); continue
-            if t == "screen_start":
-                if screen_task: screen_task.cancel()
-                screen_task = asyncio.create_task(stream_screen(max(2, min(20, int(m.get("fps", 12))))))
-                continue
-            if t == "screen_stop":
-                if screen_task: screen_task.cancel(); screen_task = None
-                continue
-            if t == "input":
-                await asyncio.to_thread(handle_input, m, SCREEN); continue
-            if t == "phone":   # заряд, память и Wi‑Fi телефона — для виджетов на ПК
-                APP.phone.update({k: v for k, v in m.items() if k != "t"}); APP.push("phone", APP.phone); continue
-            if t == "pad_play":
-                err = MIX.play(str(m.get("id")), m.get("vol", 1), m.get("loop", False))
-                if err: await sess.send(b"J", J({"t": "pad_err", "id": m.get("id"), "err": err}))
-                continue
-            if t == "pad_stop": MIX.stop(m.get("id")); continue
-            if t == "toast": APP.push("toast", {"text": str(m.get("text", ""))[:200]}); continue
-            if t == "pad_monitor": MIX.monitor = bool(m.get("on")); continue
-            if t == "pad_has":   # какие звуки саундпада уже есть на ПК
-                await sess.send(b"J", J({"t": "pad_has", "ids": [p.stem for p in PADS.glob("*.wav")]})); continue
-            elif t == "clip":
-                last["clip"] = str(m["text"])[:20000]; pyperclip.copy(last["clip"])
-                APP.act("clip", "Скопировано с телефона", last["clip"].replace("\n", " ")[:60], 3000)
-            elif t == "file_start":
-                fname = Path(str(m["name"])).name; fsize = int(m.get("size") or 0); fgot = 0; fshown = -1
-                if fname.startswith("__pad__"):   # звук саундпада — в свою папку, не в «Входящие»
-                    f = open(PADS / (fname[7:].rsplit(".", 1)[0] + ".wav"), "wb")
-                else:
-                    f = open(unique(INBOX, fname), "wb")
-            elif t == "file_end" and f:
-                path = Path(f.name); f.close(); f = None
-                if path.parent == PADS:
-                    try: MIX.store(path.stem, path.read_bytes())
-                    except Exception as e: log(f"pad store: {e}")
-                else:
-                    APP.push_files(); APP.act("ok", "Файл с телефона получен", path.name, 3500)
-                    if APP.ui.ready: APP.ui.win.evaluate_js(f"window.phenix&&phenix.emit('toast',{json.dumps({'text': 'Файл с телефона: ' + path.name}, ensure_ascii=False)})")
+        try:
+            while True:
+                k, d = await asyncio.wait_for(sess.recv(), 30)
+                if k == b"B":
+                    if f:
+                        f.write(d); fgot += len(d)
+                        pc = fgot * 20 // fsize if fsize else 0
+                        if pc != fshown and not fname.startswith("__pad__"):
+                            fshown = pc; APP.act("down", "Файл с телефона", fname, 8000, fgot / fsize if fsize else 0)
+                    continue
+                if k == b"A":  # голос с микрофона телефона → виртуальный микрофон
+                    MIX.mic_pcm(d); continue
+                if k == b"M":  # экран телефона → окно Phenix (не чаще ~15 кадров в секунду)
+                    if time.time() - last_mirror[0] > 0.066:
+                        last_mirror[0] = time.time()
+                        APP.push("mirror", "data:image/jpeg;base64," + base64.b64encode(d).decode())
+                    continue
+                if k == b"V":  # кадр камеры телефона (JPEG)
+                    try: await asyncio.to_thread(CAM.frame, d)
+                    except Exception as e: log(f"cam frame: {e}")
+                    continue
+                m = json.loads(d); t = m.get("t")
+                if t == "ping":
+                    continue
+                if t == "seen":  # телефон увидел «перезагрузка завершена»
+                    if (ST.get("pending") or {}).get("id") == m.get("id"): ST["pending"] = None; save(ST)
+                    continue
+                if t == "cmd":
+                    await command(sess, m)
+                    continue
+                if t == "cam_start":
+                    try: CAM.start(m.get("w", 1280), m.get("h", 720)); await sess.send(b"J", J({"t": "cam", "on": True, "name": "Phenix Camera"})); APP.push("media", {"cam": True})
+                    except Exception as e: await sess.send(b"J", J({"t": "cam", "on": False, "err": str(e)}))
+                    continue
+                if t == "cam_stop":
+                    CAM.stop(); await sess.send(b"J", J({"t": "cam", "on": False})); APP.push("media", {"cam": False})
+                    continue
+                if t == "mic_start":
+                    ok = MIX.ensure()
+                    err = "" if ok else ("Выбранное на ПК устройство вывода недоступно — выберите другое в саундпаде." if MIX.cfg.get("out") else "На ПК нет драйвера микрофона VB-CABLE. Переустановите Phenix с галочкой «Драйвер микрофона».")
+                    await sess.send(b"J", J({"t": "mic", "on": ok, "err": err}))
+                    APP.push("media", {"mic": ok}); continue
+                if t == "mic_stop":
+                    MIX.mic.clear(); APP.push("media", {"mic": False}); continue
+                if t == "mirror_start": APP.push("media", {"mirrorOn": True}); APP.ui.show("phone"); continue
+                if t == "mirror_stop": APP.push("media", {"mirrorOn": False, "mirror": None}); continue
+                if t == "screen_start":
+                    if screen_task: screen_task.cancel()
+                    screen_task = asyncio.create_task(stream_screen(max(2, min(20, int(m.get("fps", 12))))))
+                    continue
+                if t == "screen_stop":
+                    if screen_task: screen_task.cancel(); screen_task = None
+                    continue
+                if t == "input":
+                    await asyncio.to_thread(handle_input, m, SCREEN); continue
+                if t == "phone":   # заряд, память и Wi‑Fi телефона — для виджетов на ПК
+                    APP.phone.update({k: v for k, v in m.items() if k != "t"}); APP.push("phone", APP.phone); continue
+                if t == "pad_play":
+                    err = MIX.play(str(m.get("id")), m.get("vol", 1), m.get("loop", False))
+                    if err: await sess.send(b"J", J({"t": "pad_err", "id": m.get("id"), "err": err}))
+                    continue
+                if t == "pad_stop": MIX.stop(m.get("id")); continue
+                if t == "toast": APP.push("toast", {"text": str(m.get("text", ""))[:200]}); continue
+                if t == "open_url":   # «Поделиться → Phenix» на телефоне: ссылка открывается в браузере ПК
+                    url = str(m.get("url", "")).strip()[:4000]
+                    if url.lower().startswith(("http://", "https://")) and url.isprintable():
+                        import webbrowser; webbrowser.open(url, new=2)
+                        APP.act("link", "Ссылка с телефона", url.split("//", 1)[1][:60], 3500)
+                    continue
+                if t == "pad_monitor": MIX.monitor = bool(m.get("on")); continue
+                if t == "audio_devs":   # куда на ПК идут звуки саундпада и голос
+                    await sess.send(b"J", J({"t": "audio_devs", **await asyncio.to_thread(MIX.devices)})); continue
+                if t == "audio_set":
+                    d = await asyncio.to_thread(MIX.configure, m.get("out"), m.get("mon"), m.get("gain"))
+                    await sess.send(b"J", J({"t": "audio_devs", **d})); APP.push("audio", d); continue
+                if t == "pad_has":   # какие звуки саундпада уже есть на ПК
+                    await sess.send(b"J", J({"t": "pad_has", "ids": [p.stem for p in PADS.glob("*.wav")]})); continue
+                elif t == "clip":
+                    last["clip"] = str(m["text"])[:20000]
+                    try: pyperclip.copy(last["clip"])
+                    except Exception as e: log(f"clip: {e}")
+                    APP.act("clip", "Скопировано с телефона", last["clip"].replace("\n", " ")[:60], 3000)
+                elif t == "file_start":
+                    if f: f.close()
+                    fname = Path(str(m["name"])).name; fsize = int(m.get("size") or 0); fgot = 0; fshown = -1
+                    if fname.startswith("__pad__"):   # звук саундпада — в свою папку, не в «Входящие»
+                        f = open(PADS / (fname[7:].rsplit(".", 1)[0] + ".wav"), "wb")
+                    else:
+                        f = open(unique(INBOX, fname), "wb")
+                elif t == "file_end" and f:
+                    path = Path(f.name); f.close(); f = None
+                    if path.parent == PADS:
+                        try: MIX.store(path.stem, path.read_bytes())
+                        except Exception as e: log(f"pad store: {e}")
+                    else:
+                        APP.push_files(); APP.act("ok", "Файл с телефона получен", path.name, 3500)
+                        if APP.ui.ready: APP.ui.win.evaluate_js(f"window.phenix&&phenix.emit('toast',{json.dumps({'text': 'Файл с телефона: ' + path.name}, ensure_ascii=False)})")
+        finally:   # связь оборвалась посреди файла — закрываем его и убираем недокачанный
+            if f:
+                f.close()
+                try: Path(f.name).unlink()
+                except OSError: pass
 
     async def push():
         n = 0
         while True:
             if n % 5 == 0: await sess.send(b"J", J(status()))
-            cur = pyperclip.paste()
+            cur = paste()
             if cur and cur != last["clip"]: last["clip"] = cur; await sess.send(b"J", J({"t": "clip", "text": cur[:20000]}))
             for p in OUTBOX.iterdir():
                 if p.is_file() and time.time() - p.stat().st_mtime > 2:
@@ -420,7 +475,11 @@ async def _serve(sess):
     for t in done: t.result()
 
 async def lan(r, w):
-    try: await serve(await handshake(TCP(r, w)))
+    try:
+        ch = TCP(r, w)
+        first = await asyncio.wait_for(ch.recv(), 10)
+        if first[:1] == b"C": await code_pair(ch, first); return
+        await serve(await handshake(ch, first=first))
     except Exception as e: print("LAN:", type(e).__name__); await asyncio.sleep(1)  # пауза против перебора
     finally: w.close()
 
@@ -434,19 +493,57 @@ async def relay():
         except Exception as e: log(f"relay: {type(e).__name__}")
         await asyncio.sleep(pause + random.random()); pause = min(30, pause * 2)
 
-def pair(show=True):
-    ST["psk"], ST["peer"] = b64(secrets.token_bytes(16)), None; save(ST)
-    d = json.dumps({"v": 1, "pc": b64(pub(SK)), "room": ST["room"], "psk": ST["psk"], "relay": RELAY, "rt": RTOKEN}, separators=(",", ":"))
+# Код из 6 цифр для входа без камеры: телефон находит ПК в той же сети Wi‑Fi и обменивается с ним ключами,
+# код подтверждает обмен. 15 минут и 5 ошибок, потом код меняется. QR надёжнее: он защищает и от подмены в сети.
+CODE = {"code": None, "until": 0.0, "tries": 0}
+PAIR_INFO = {}
+
+def _pair_payload():
+    return json.dumps({"v": 1, "pc": b64(pub(SK)), "room": ST["room"], "psk": ST["psk"], "relay": RELAY, "rt": RTOKEN}, separators=(",", ":"))
+
+def _new_code():
+    CODE.update(code=f"{secrets.randbelow(10**6):06d}", until=time.time() + 900, tries=0)
+    try: (D / "pair-pin.txt").write_text(CODE["code"], encoding="utf-8")   # установщик показывает код рядом с QR
+    except OSError: pass
+
+def pair_info():
+    """QR (картинкой) и код для окна Phenix."""
+    import io
+    d = _pair_payload()
     q = qrcode.QRCode(border=2, box_size=10); q.add_data(d); q.make()
+    buf = io.BytesIO(); q.make_image(fill_color="#0B1A13", back_color="white").save(buf, format="PNG")
+    c = CODE["code"] or ""
+    return {"qr": "data:image/png;base64," + b64(buf.getvalue()), "code": f"{c[:3]} {c[3:]}", "until": CODE["until"], "lan": local_ip()}
+
+def pair(show=True):
+    """Новый одноразовый код для ещё одного телефона. Уже подключённые телефоны остаются в памяти."""
+    peers(); ST["psk"] = b64(secrets.token_bytes(16)); save(ST)
+    d = _pair_payload(); _new_code()
     (D / "pair-code.txt").write_text(d, encoding="utf-8")   # установщик ждёт этот файл — пишем его первым
-    png = D / "pair-qr.png"; q.make_image().save(png)   # у .exe нет консоли — открываем QR картинкой
-    try: q.print_ascii(invert=True)                     # QR в консоли — только дополнение, сбой вывода не мешает подключению
-    except Exception as e: log(f"qr ascii: {type(e).__name__}")
-    if not show: return                                 # установщик сам покажет QR из pair-code.txt
-    if OS == "Windows": os.startfile(png)
-    elif OS == "Darwin": subprocess.Popen(["open", str(png)])
-    else: subprocess.Popen(["xdg-open", str(png)])
-    print("Отсканируйте QR в приложении Phenix. Код одноразовый.")
+    PAIR_INFO.clear(); PAIR_INFO.update(pair_info())
+    if show: APP.ui.show_pair(dict(PAIR_INFO))          # QR и код — прямо в окне Phenix
+    return dict(PAIR_INFO)
+
+async def code_pair(ch, m):
+    """Вход по коду. Телефон: «C»+ключ. ПК: «C»+ключ. Телефон: «P»+шифр «ok» ключом из обмена и кода. ПК: «P»+данные как в QR."""
+    ST.update(json.loads(STF.read_text()))
+    if len(m) != 33 or not CODE["code"] or time.time() > CODE["until"] or not ST.get("psk"):
+        await ch.send(b"N"); return
+    e = x25519.X25519PrivateKey.generate(); myep = pub(e)
+    await ch.send(b"C" + myep)
+    shared = e.exchange(x25519.X25519PublicKey.from_public_bytes(m[1:33]))
+    key = HKDF(hashes.SHA256(), 32, hashlib.sha256(m[1:33] + myep).digest(), b"phenix-code1" + CODE["code"].encode()).derive(shared)
+    aead = ChaCha20Poly1305(key)
+    proof = await asyncio.wait_for(ch.recv(), 15)
+    try: ok = proof[:1] == b"P" and aead.decrypt(bytes(12), proof[1:], b"phenix-code") == b"ok"
+    except Exception: ok = False
+    if not ok:
+        CODE["tries"] += 1; log(f"pair code: wrong ({CODE['tries']})")
+        if CODE["tries"] >= 5:   # перебор: старый код больше не действует
+            pair(show=False); APP.push("pair", dict(PAIR_INFO))
+        await ch.send(b"N"); return
+    await ch.send(b"P" + aead.encrypt(bytes(11) + b"\1", _pair_payload().encode(), b"phenix-code"))
+    log("pair code: ok")
 
 SVC = "_phenix._tcp.local."
 
@@ -461,12 +558,15 @@ async def announce():
     while True:
         cur = local_ip()
         if cur != ip:
-            if info: await zc.async_unregister_service(info)
-            info = None
-            if cur:
-                info = ServiceInfo(SVC, f"Phenix-{ROOMB[:2].hex()}.{SVC}", addresses=[socket.inet_aton(cur)], port=PORT)
-                await zc.async_register_service(info)
-            ip = cur; log(f"lan ip {ip}")
+            try:
+                if info: await zc.async_unregister_service(info)
+                info = None
+                if cur:
+                    info = ServiceInfo(SVC, f"Phenix-{ROOMB[:2].hex()}.{SVC}", addresses=[socket.inet_aton(cur)], port=PORT)
+                    await zc.async_register_service(info)
+                ip = cur; log(f"lan ip {ip}")
+            except Exception as e:   # без этого сбой mDNS ронял весь агент: телефон больше не находил ПК
+                info = None; log(f"mdns: {type(e).__name__}: {e}")
         await asyncio.sleep(10)
 
 async def ui_loop():
@@ -565,7 +665,7 @@ if "--install" in sys.argv: autostart(True); sys.exit()
 if "--uninstall" in sys.argv: autostart(False); sys.exit()
 LOCK = single_instance()
 if "--pair" in sys.argv: pair()
-elif LOCK is not None and not ST.get("peer"): pair(show=False)   # телефон ещё не подключён — готовим код заранее
+elif LOCK is not None and not peers(): pair(show=False)   # телефон ещё не подключён — готовим код заранее
 if LOCK is None:  # Phenix уже работает: он сам примет телефон по новому коду
     if "--pair" not in sys.argv: message("Phenix уже работает. Значок — в правом нижнем углу, у часов.")
     sys.exit()

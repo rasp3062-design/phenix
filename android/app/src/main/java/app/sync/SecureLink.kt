@@ -49,8 +49,8 @@ class Session(private val sk: ByteArray, private val rk: ByteArray, val wire: Wi
 
 interface Wire { fun send(b: ByteArray); fun recv(): ByteArray; fun close() }
 
-class TcpWire(host: String, port: Int) : Wire {
-    private val s = Socket().apply { connect(InetSocketAddress(host, port), 2500) }
+class TcpWire(host: String, port: Int, readTimeout: Int = 0) : Wire {
+    private val s = Socket().apply { connect(InetSocketAddress(host, port), 2500); soTimeout = readTimeout }
     private val i = DataInputStream(s.getInputStream().buffered()); private val o = DataOutputStream(s.getOutputStream().buffered())
     override fun send(b: ByteArray) = synchronized(o) { o.writeInt(b.size); o.write(b); o.flush() }
     override fun recv(): ByteArray { val n = i.readInt(); require(n in 1..(1 shl 20)); return ByteArray(n).also { i.readFully(it) } }
@@ -76,7 +76,9 @@ fun handshake(id: Identity, p: Pairing, wire: Wire): Session {
     var hello = byteArrayOf('H'.code.toByte()) + ep + id.pub + sig
     if (p.psk != null) hello += hmac(p.psk, id.pub + ep)   // только при первом сопряжении
     wire.send(hello)
-    val r = wire.recv(); require(r[0] == 'H'.code.toByte() && r.size >= 129)
+    val r = wire.recv()
+    if (r.size == 1 && r[0] == 'R'.code.toByte()) throw NotPaired()
+    require(r[0] == 'H'.code.toByte() && r.size >= 129)
     val pep = r.copyOfRange(1, 33); val psp = r.copyOfRange(33, 65)
     require(MessageDigest.isEqual(psp, p.pcPub)) { "ключ ПК не совпал с QR" }     // защита от подмены
     Signature.getInstance("Ed25519").run { initVerify(edPub(psp)); update("phenix1C".toByteArray() + pep + p.room); require(verify(r.copyOfRange(65, 129))) }
@@ -102,9 +104,25 @@ fun findPc(ctx: Context, room: ByteArray, ms: Long = 2500): Pair<String, Int>? {
     return res
 }
 
-/** Сначала локальная сеть, при неудаче — реле. Вызывать не из главного потока. */
+/** ПК ответил, что не помнит этот телефон (его «забыли» или у телефона сменился ключ). */
+class NotPaired : IOException("компьютер не узнаёт этот телефон")
+
+/** Последний адрес ПК: после обрыва сначала стучимся туда — mDNS в некоторых сетях отвечает через раз. */
+private fun lastHost(ctx: Context) = ctx.getSharedPreferences("phonesync", Context.MODE_PRIVATE).getString("last_host", null)
+    ?.split("|")?.takeIf { it.size == 2 }?.let { it[0] to it[1].toInt() }
+private fun saveHost(ctx: Context, h: String, port: Int) =
+    ctx.getSharedPreferences("phonesync", Context.MODE_PRIVATE).edit().putString("last_host", "$h|$port").apply()
+
+private fun lanTry(ctx: Context, id: Identity, p: Pairing, h: String, port: Int): Session {
+    val w = TcpWire(h, port, 40_000)   // ПК шлёт состояние каждые 5 с: 40 с тишины = связь мертва, переподключаемся
+    try { return handshake(id, p, w).also { saveHost(ctx, h, port) } } catch (e: Exception) { runCatching { w.close() }; throw e }
+}
+
+/** Сначала локальная сеть (последний адрес, потом поиск mDNS), при неудаче — реле. Вызывать не из главного потока. */
 fun connect(ctx: Context, id: Identity, p: Pairing): Session {
-    runCatching { findPc(ctx, p.room)?.let { (h, port) -> val w = TcpWire(h, port); return handshake(id, p, w) } }
+    // по старому адресу мог оказаться другой компьютер, поэтому его отказ ещё ничего не значит
+    lastHost(ctx)?.let { (h, port) -> runCatching { return lanTry(ctx, id, p, h, port) } }
+    try { findPc(ctx, p.room, 4000)?.let { (h, port) -> return lanTry(ctx, id, p, h, port) } } catch (e: NotPaired) { throw e } catch (_: Exception) {}
     if (p.relay.isBlank()) throw IOException("компьютер не найден в сети Wi‑Fi")   // сервер для связи издалека не задан
     var last: Throwable? = null
     repeat(3) {
@@ -113,4 +131,59 @@ fun connect(ctx: Context, id: Identity, p: Pairing): Session {
         runCatching { return handshake(id, p, w) }.onFailure { last = it; w.close(); Thread.sleep(1500) }
     }
     throw IOException("нет связи ни по сети, ни через реле", last)
+}
+
+/** Все ПК с Phenix в этой сети Wi‑Fi (mDNS). */
+fun findAllPcs(ctx: Context, ms: Long = 3000): List<Pair<String, Int>> {
+    val nsd = ctx.getSystemService(NsdManager::class.java)
+    val found = java.util.Collections.synchronizedList(mutableListOf<NsdServiceInfo>())
+    val l = object : NsdManager.DiscoveryListener {
+        override fun onServiceFound(i: NsdServiceInfo) { if (i.serviceName.startsWith("Phenix-") && found.none { it.serviceName == i.serviceName }) found += i }
+        override fun onServiceLost(i: NsdServiceInfo) {}
+        override fun onDiscoveryStarted(t: String) {}; override fun onDiscoveryStopped(t: String) {}
+        override fun onStartDiscoveryFailed(t: String, c: Int) {}; override fun onStopDiscoveryFailed(t: String, c: Int) {}
+    }
+    nsd.discoverServices("_phenix._tcp", NsdManager.PROTOCOL_DNS_SD, l)
+    Thread.sleep(ms); runCatching { nsd.stopServiceDiscovery(l) }
+    val out = mutableListOf<Pair<String, Int>>()
+    for (i in found.toList()) {      // по одному: одновременно Android разрешает только один поиск адреса
+        val latch = CountDownLatch(1)
+        nsd.resolveService(i, object : NsdManager.ResolveListener {
+            override fun onServiceResolved(r: NsdServiceInfo) { r.host?.hostAddress?.let { out += it to r.port }; latch.countDown() }
+            override fun onResolveFailed(i: NsdServiceInfo, c: Int) { latch.countDown() }
+        })
+        latch.await(2500, TimeUnit.MILLISECONDS)
+    }
+    return out
+}
+
+private fun chacha(mode: Int, key: ByteArray, nonce: ByteArray, d: ByteArray, aad: ByteArray) = Cipher.getInstance("ChaCha20-Poly1305")
+    .run { init(mode, SecretKeySpec(key, "ChaCha20"), IvParameterSpec(nonce)); updateAAD(aad); doFinal(d) }
+
+/**
+ * Вход по коду из 6 цифр, который показывает Phenix на ПК. Возвращает те же данные, что в QR.
+ * Обмен ключами X25519, код подтверждает его: без кода ПК ничего не отдаст, а подслушавший сеть не узнает данных.
+ * Вызывать не из главного потока.
+ */
+fun pairByCode(ctx: Context, code: String): String {
+    val pcs = findAllPcs(ctx)
+    if (pcs.isEmpty()) throw IOException("Компьютер не найден. Проверьте, что Phenix запущен и телефон в той же сети Wi‑Fi")
+    val aad = "phenix-code".toByteArray()
+    for ((h, port) in pcs) {
+        val w = runCatching { TcpWire(h, port, 15_000) }.getOrNull() ?: continue
+        try {
+            val e = KeyPairGenerator.getInstance("X25519").generateKeyPair(); val ep = raw(e.public)
+            w.send(byteArrayOf('C'.code.toByte()) + ep)
+            val r = w.recv(); if (r.size != 33 || r[0] != 'C'.code.toByte()) continue   // этот ПК сейчас не ждёт телефон
+            val pep = r.copyOfRange(1, 33)
+            val shared = KeyAgreement.getInstance("XDH").run { init(e.private); doPhase(xPub(pep), true); generateSecret() }
+            val key = hkdf64(shared, sha256(ep + pep), "phenix-code1".toByteArray() + code.toByteArray()).copyOf(32)
+            w.send(byteArrayOf('P'.code.toByte()) + chacha(Cipher.ENCRYPT_MODE, key, ByteArray(12), "ok".toByteArray(), aad))
+            val r2 = w.recv(); if (r2.isEmpty() || r2[0] != 'P'.code.toByte()) continue   // код не подошёл этому ПК
+            val nonce = ByteArray(12).also { it[11] = 1 }
+            return String(chacha(Cipher.DECRYPT_MODE, key, nonce, r2.copyOfRange(1, r2.size), aad))
+        } catch (_: Exception) {
+        } finally { runCatching { w.close() } }
+    }
+    throw IOException("Код не подошёл. Проверьте цифры или нажмите «Новый код» на компьютере")
 }

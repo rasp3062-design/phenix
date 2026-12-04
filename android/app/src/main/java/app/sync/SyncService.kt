@@ -78,13 +78,14 @@ class SyncService : Service() {
         /** Разбудить цикл переподключения прямо сейчас (появилась сеть). */
         fun kick() { synchronized(wake) { wake.notifyAll() } }
 
-        fun sendFile(ctx: Context, uri: Uri) {
+        /** Файл открываем сразу (пока у нас есть доступ к нему — «Поделиться» даёт его ненадолго), копируем в фоне. */
+        fun sendFile(ctx: Context, uri: Uri): Boolean {
+            var size = 0L
+            val name = runCatching { ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) { size = c.getLong(c.getColumnIndexOrThrow(OpenableColumns.SIZE)).coerceAtLeast(0); c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) } else null
+            } }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+            val input = runCatching { ctx.contentResolver.openInputStream(uri) }.getOrNull() ?: return false
             Thread {
-                var size = 0L
-                val name = ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                    if (c.moveToFirst()) { size = c.getLong(c.getColumnIndexOrThrow(OpenableColumns.SIZE)); c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) } else "file"
-                } ?: "file"
-                val input = ctx.contentResolver.openInputStream(uri) ?: return@Thread
                 queue.put(JSONObject().put("t", "file_start").put("name", name).put("size", size).toString().toByteArray())
                 var done = 0L; var shown = -1
                 input.use { s -> val buf = ByteArray(49152); while (true) { val n = s.read(buf); if (n <= 0) break; queue.put(byteArrayOf(1) + buf.copyOf(n)); done += n
@@ -93,6 +94,7 @@ class SyncService : Service() {
                 queue.put(JSONObject().put("t", "file_end").toString().toByteArray())
                 Island.show("ok", "Отправлено на ПК", name)
             }.start()
+            return true
         }
     }
 
@@ -151,6 +153,10 @@ class SyncService : Service() {
                 pending.values.forEach { it.tries = 0; push(it) }   // всё, что не дошло до обрыва, — отправить снова
                 val writer = Thread { writeLoop(s) }.apply { isDaemon = true; start() }
                 try { readLoop(s) } finally { online = false; Island.online(false); writer.interrupt(); broadcastStatus(false); screenFrame = null; audio.clear(); media.clear() }
+            } catch (e: NotPaired) {   // ПК забыл телефон: сказать об этом, а не искать молча вечно
+                online = false
+                event("link", JSONObject().put("err", "notpaired"))
+                sleep(30_000)
             } catch (e: Exception) {
                 online = false
             }
@@ -172,57 +178,63 @@ class SyncService : Service() {
                 if (item != null) { if (item[0] == 1.toByte()) s.send('B', item.copyOfRange(1, item.size)) else s.send('J', item) }
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastPhone > 10_000) { lastPhone = now; runCatching { s.send('J', Phone.status(this).toString().toByteArray()) } }
-                if (now - lastPing > 10_000) { s.send('J', """{"t":"ping"}""".toByteArray()); lastPing = now }
+                if (now - lastPing > 5_000) { s.send('J', """{"t":"ping"}""".toByteArray()); lastPing = now }
                 // нет ответа «принято» 3 секунды — повторяем, до 5 раз
                 pending.values.filter { now - it.sentAt > 3000 }.forEach {
                     if (it.tries >= 5) { pending.remove(it.id); cmdEvent(it.id, it.a, "failed", "ПК не ответил") } else push(it)
                 }
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            runCatching { s.wire.close() }   // запись не прошла — связь мертва: будим чтение, чтобы сразу переподключиться
+        }
     }
 
     private fun readLoop(s: Session) {
         var out: FileOutputStream? = null; var name = ""; var size = 0L; var got = 0L; var shown = -1
-        while (true) {
-            val (kind, data) = s.recv()
-            if (kind == 'B') {
-                out?.write(data); got += data.size
-                val pc = if (size > 0) (got * 20 / size).toInt() else 0
-                if (pc != shown) { shown = pc; Island.progress("down", "Файл с компьютера", name, if (size > 0) got.toFloat() / size else 0f) }
-                continue
+        try {
+            while (true) {
+                val (kind, data) = s.recv()
+                if (kind == 'B') {
+                    out?.write(data); got += data.size
+                    val pc = if (size > 0) (got * 20 / size).toInt() else 0
+                    if (pc != shown) { shown = pc; Island.progress("down", "Файл с компьютера", name, if (size > 0) got.toFloat() / size else 0f) }
+                    continue
+                }
+                if (kind == 'S') { screenFrame = data; screenSeq++; continue }
+                val m = JSONObject(String(data))
+                when (m.optString("t")) {
+                    "hello" -> Island.online(true, m.optString("host", "Компьютер")).let { sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер"))) }
+                    "status" -> Island.status(m).let { sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true)
+                        .putExtra("host", m.optString("host", "Компьютер")).putExtra("json", m.toString())) }
+                    "ack" -> {
+                        val id = m.optString("id"); val stage = m.optString("stage")
+                        pending.remove(id)   // любой ответ = команда дошла
+                        cmdEvent(id, m.optString("a"), stage, m.optString("err"))
+                        if (stage == "done" && m.optString("a") == "restart") send(JSONObject().put("t", "seen").put("id", id).toString().toByteArray())
+                    }
+                    "phone_cmd" -> when (m.optString("a")) { "ring" -> Phone.ring(this); "silent" -> Phone.silent(this); "stop" -> Phone.stopRing() }
+                    "tap" -> PhenixAccess.tap(m.optDouble("x"), m.optDouble("y"))
+                    "nav" -> PhenixAccess.nav(m.optString("k"))
+                    "req" -> Remote.request(this, m.optString("what"), m.optBoolean("on"))
+                    "cam", "mic", "pad_err", "pad_has", "audio_devs" -> event(m.optString("t"), m)
+                    "clip" -> {
+                        val text = m.optString("text")
+                        // текст с ПК сразу в буфер телефона
+                        Handler(Looper.getMainLooper()).post { runCatching { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Phenix", text)) } }
+                        Island.show("clip", "Скопировано с компьютера", text.replace('\n', ' ').take(60))
+                        sendBroadcast(Intent(ACTION_CLIP).setPackage(packageName).putExtra("text", text))
+                    }
+                    "file_start" -> { runCatching { out?.close() }; name = File(m.optString("name", "file")).name; size = m.optLong("size"); got = 0; shown = -1; out = FileOutputStream(File(getExternalFilesDir(null), name)) }
+                    "file_end" -> {
+                        out?.close(); out = null
+                        val f = File(getExternalFilesDir(null), name)
+                        Island.show("ok", "Файл получен", name, 3000)
+                        sendBroadcast(Intent(ACTION_FILE).setPackage(packageName).putExtra("name", name).putExtra("path", f.absolutePath).putExtra("size", f.length()))
+                    }
+                }
             }
-            if (kind == 'S') { screenFrame = data; screenSeq++; continue }
-            val m = JSONObject(String(data))
-            when (m.optString("t")) {
-                "hello" -> Island.online(true, m.optString("host", "Компьютер")).let { sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер"))) }
-                "status" -> Island.status(m).let { sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true)
-                    .putExtra("host", m.optString("host", "Компьютер")).putExtra("json", m.toString())) }
-                "ack" -> {
-                    val id = m.optString("id"); val stage = m.optString("stage")
-                    pending.remove(id)   // любой ответ = команда дошла
-                    cmdEvent(id, m.optString("a"), stage, m.optString("err"))
-                    if (stage == "done" && m.optString("a") == "restart") send(JSONObject().put("t", "seen").put("id", id).toString().toByteArray())
-                }
-                "phone_cmd" -> when (m.optString("a")) { "ring" -> Phone.ring(this); "silent" -> Phone.silent(this); "stop" -> Phone.stopRing() }
-                "tap" -> PhenixAccess.tap(m.optDouble("x"), m.optDouble("y"))
-                "nav" -> PhenixAccess.nav(m.optString("k"))
-                "req" -> Remote.request(this, m.optString("what"), m.optBoolean("on"))
-                "cam", "mic", "pad_err", "pad_has" -> event(m.optString("t"), m)
-                "clip" -> {
-                    val text = m.optString("text")
-                    // текст с ПК сразу в буфер телефона
-                    Handler(Looper.getMainLooper()).post { runCatching { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Phenix", text)) } }
-                    Island.show("clip", "Скопировано с компьютера", text.replace('\n', ' ').take(60))
-                    sendBroadcast(Intent(ACTION_CLIP).setPackage(packageName).putExtra("text", text))
-                }
-                "file_start" -> { name = File(m.optString("name", "file")).name; size = m.optLong("size"); got = 0; shown = -1; out = FileOutputStream(File(getExternalFilesDir(null), name)) }
-                "file_end" -> {
-                    out?.close(); out = null
-                    val f = File(getExternalFilesDir(null), name)
-                    Island.show("ok", "Файл получен", name, 3000)
-                    sendBroadcast(Intent(ACTION_FILE).setPackage(packageName).putExtra("name", name).putExtra("path", f.absolutePath).putExtra("size", f.length()))
-                }
-            }
+        } finally {   // связь оборвалась посреди файла: закрыть и удалить недокачанный
+            out?.let { o -> runCatching { o.close() }; runCatching { File(getExternalFilesDir(null), name).delete() } }
         }
     }
 

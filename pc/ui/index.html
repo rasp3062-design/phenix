@@ -93,7 +93,7 @@ const I = { phone: 'M7 3h10v18H7zM11 18h2', disk: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 
   cpu: 'M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM9 9h6v6H9z', ram: 'M3 7h18v9H3zM7 16v3M11 16v3M15 16v3M7 10v3M11 10v3M15 10v3', gpu: 'M2 6h20v11H2zM6 17v3M15 11.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', none: 'M12 8v8M8 12h8',
   home: 'M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z', files: 'M3 6a1 1 0 0 1 1-1h5l2 2.5h9a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', design: 'M12 3a9 9 0 1 0 0 18c1 0 1.6-.8 1.6-1.6 0-1.1-.9-1.5-.9-2.5 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5C21 6.3 17 3 12 3z',
   ring: 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0', up: 'M12 16V4M7 9l5-5 5 5M4 20h16', clip: 'M9 4h6v3H9zM7 5.5H5V21h14V5.5h-2', mute: 'M4 9h4l5-4v14l-5-4H4zM17 9l4 6M21 9l-4 6', doc: 'M6 3h8l4 4v14H6zM14 3v4h4', qr: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2z',
-  back: 'M15 5l-7 7 7 7', cam: 'M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z', mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3' };
+  back: 'M15 5l-7 7 7 7', cam: 'M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM15.5 12.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z', mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3', vol: 'M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12' };
 const MET = {
   pbat: { name: 'Батарея телефона', icon: I.phone, v: () => L.phone.bat, unit: '%', sub: () => L.phone.charging ? 'Заряжается' : 'От батареи', bad: (v) => v < 20 },
   pmem: { name: 'Память телефона', icon: I.disk, v: () => L.phone.storage, unit: '%', sub: () => L.phone.storageFree != null ? `${L.phone.storageFree} ГБ свободно` : '' },
@@ -131,7 +131,7 @@ function dock() {
 function head(title) {
   return `<div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px"><div><h1>${title}</h1>
    <div class="status"><span class="dot ${L.online ? '' : 'off'}"></span>${L.online ? esc(L.phone.model || 'Телефон') + ' на связи, канал зашифрован' : 'Телефон не подключён'}</div></div>
-   ${L.online ? '' : `<button class="btn pri spring press" data-act="pair">Подключить телефон (QR)</button>`}</div>`;
+   ${L.online ? '' : `<button class="btn pri spring press" data-act="pair">Подключить телефон</button>`}</div>`;
 }
 const ringHTML = (k, i) => { const e = k === 'none', v = e ? null : val(k);
   return `<button class="ring spring press" data-pick="${i}" aria-label="${e ? 'Добавить показатель' : MET[k].name}"><span class="o"><svg class="r" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="none" stroke="var(--track)" stroke-width="6"/>
@@ -156,8 +156,22 @@ function vPhone() {
    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:16px">
     <div class="card" style="display:flex;gap:18px;align-items:center"><span class="fic" style="width:56px;height:56px;border-radius:50%">${svg(I.cam, 26)}</span><div style="flex:1"><b style="font-size:17px">Телефон как веб-камера</b><p class="hint">${L.cam ? 'Камера телефона идёт в «Phenix Camera».' : 'В Zoom, Discord, Telegram и OBS выберите камеру «Phenix Camera».'}</p></div><button class="btn ${L.cam ? '' : 'pri'} spring press" data-act="cam">${L.cam ? 'Выключить' : 'Включить'}</button></div>
     <div class="card" style="display:flex;gap:18px;align-items:center"><span class="fic" style="width:56px;height:56px;border-radius:50%">${svg(I.mic, 26)}</span><div style="flex:1"><b style="font-size:17px">Телефон как микрофон</b><p class="hint">${L.mic ? 'Голос с телефона идёт в «CABLE Output».' : 'В программах выберите микрофон «CABLE Output (VB-Audio)». Туда же идут звуки саундпада.'}</p></div><button class="btn ${L.mic ? '' : 'pri'} spring press" data-act="mic">${L.mic ? 'Выключить' : 'Включить'}</button></div>
+    ${audioCard()}
     <p class="hint">Камеру и микрофон включает телефон: при нажатии на телефоне откроется нужный экран. Android требует, чтобы это подтверждали на самом телефоне.</p>
    </div></div>`;
+}
+// куда идут звуки саундпада и голос с телефона: виртуальный микрофон, наушники, колонки — любое устройство
+function audioCard() {
+  const A = L.audio; if (!A) return '';
+  const nm = (n) => n === '' ? 'Устройство по умолчанию' : n + (n === A.cable ? ' — виртуальный микрофон' : '');
+  const chip = (n, on, attr) => `<button class="chip spring press ${on ? 'sel' : ''}" ${attr}="${esc(n)}" style="text-align:left">${esc(nm(n))}</button>`;
+  return `<div class="card" style="display:flex;flex-direction:column;gap:14px">
+   <div style="display:flex;gap:18px;align-items:center"><span class="fic" style="width:56px;height:56px;border-radius:50%">${svg(I.vol, 26)}</span><div style="flex:1"><b style="font-size:17px">Куда идут саундпад и голос с телефона</b>
+    <p class="hint">${A.list.length ? (A.out === A.cable && A.cable ? 'Сейчас — в виртуальный микрофон: в Discord или игре выберите микрофон «CABLE Output».' : 'Можно выбрать виртуальный микрофон, наушники, колонки или любое другое устройство.') : esc(A.err || 'Устройства вывода не найдены')}</p></div></div>
+   ${A.list.length ? `<span style="font-size:13px;font-weight:600;color:var(--sub)">Основное устройство</span>
+   <div class="chips">${['', ...A.list].map((n) => chip(n, n === A.out, 'data-aout')).join('')}</div>
+   <span style="font-size:13px;font-weight:600;color:var(--sub)">Слышать звуки саундпада ещё и в</span>
+   <div class="chips">${['', ...A.list].filter((n) => n !== A.out).map((n) => chip(n, A.mon.includes(n), 'data-amon')).join('')}</div>` : ''}</div>`;
 }
 function vFiles() {
   return `${head('Файлы')}<div style="display:flex;gap:12px"><button class="btn pri spring press" data-act="file">Отправить файл на телефон</button><button class="btn spring press" data-act="folder">Открыть папку Phenix</button></div>
@@ -176,7 +190,9 @@ function panel() {
    ${g('Виджеты', [['grid', 'Кольца'], ['big', 'Одно число'], ['both', 'Оба']].map(([v, n]) => ch(n, S.layout === v, 'layout', v)).join(''))}
    ${g('Остров на рабочем столе', [['phenix', 'Остров Phenix'], ['windows', 'Уведомления Windows'], ['both', 'Оба'], ['off', 'Выкл']].map(([v, n]) => `<button class="chip spring press ${L.island === v ? 'sel' : ''}" data-act="isl" data-v="${v}">${n}</button>`).join(''))}
    <p class="hint" style="margin-top:-8px">«Остров Phenix» — чёрная капсула вверху экрана: заряд телефона, файлы, буфер, камера и микрофон; нажмите на неё — откроются быстрые кнопки, в играх на весь экран прячется сама. «Уведомления Windows» — те же события системными уведомлениями у часов.</p>
-   <button class="btn spring press" data-act="pair" style="text-align:left">Подключить другой телефон (QR)</button>
+   <button class="btn spring press" data-act="pair" style="text-align:left">Подключить другой телефон (QR или код)</button>
+   <p class="hint" style="margin-top:-8px">Подключённые телефоны Phenix запоминает: после обрыва связи они находят компьютер сами, без нового кода.</p>
+   <button class="btn spring press" data-act="forget" style="text-align:left;color:var(--red)">Забыть все телефоны</button>
    <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub);text-align:left">Сбросить оформление</button>`;
 }
 let lastView = null;
@@ -201,11 +217,33 @@ function picker(slot) {
    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${keys.map((k) => `<button class="opt spring press ${k === cur ? 'sel' : ''}" data-choose="${k}"><span style="color:var(--acc)">${svg(k === 'none' ? I.none : MET[k].icon)}</span><span><b style="display:block;font-size:14px;font-weight:500">${k === 'none' ? 'Пусто' : MET[k].name}</b><span style="font-size:12px;color:var(--sub)">${k === 'none' ? 'Убрать' : (val(k) ?? '—') + (val(k) == null ? '' : MET[k].unit)}</span></span></button>`).join('')}</div>`;
   $('#modal').classList.add('on'); $('#scrim').classList.add('on');
 }
-const closeModal = () => { $('#modal').classList.remove('on'); $('#scrim').classList.remove('on'); };
+const closeModal = () => { $('#modal').classList.remove('on'); $('#scrim').classList.remove('on'); clearInterval(pairT); pairOpen = false; };
+// ---------- подключение телефона: QR и код прямо в окне ----------
+let pairT = null, pairOpen = false;
+function showPair(d) {
+  if (!d || !d.qr) return;
+  clearInterval(pairT); pairOpen = true;
+  $('#modal').innerHTML = `<div style="display:flex;gap:26px;align-items:center">
+   <img src="${d.qr}" alt="QR-код для подключения телефона" style="width:220px;height:220px;border-radius:18px;background:#fff;flex:none;image-rendering:pixelated">
+   <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+    <div style="font-size:21px;font-weight:600">Подключите телефон</div>
+    <div class="hint" style="margin:0">В Phenix на телефоне нажмите «Сканировать QR-код» и наведите камеру.</div>
+    <div class="hint" style="margin:0">Без камеры: «Ввести код» на телефоне. Телефон и компьютер должны быть в одной сети Wi‑Fi.</div>
+    <div style="font-size:40px;font-weight:700;letter-spacing:6px;font-variant-numeric:tabular-nums;user-select:text" aria-label="Код подключения">${esc(d.code)}</div>
+    <div class="hint" id="pairLeft" style="margin:0"></div>
+    <div style="display:flex;gap:8px"><button class="btn spring press" data-act="pair">Новый код</button><button class="btn spring press" data-act="pairclose" style="background:transparent;color:var(--sub)">Закрыть</button></div>
+   </div></div>`;
+  const tick = () => { const left = Math.round(d.until - Date.now() / 1000), el = $('#pairLeft'); if (!el) return;
+    el.textContent = left > 0 ? `Код действует ещё ${Math.ceil(left / 60)} мин. QR и код одноразовые.` : 'Код устарел — нажмите «Новый код».'; };
+  tick(); pairT = setInterval(tick, 5000);
+  $('#modal').classList.add('on'); $('#scrim').classList.add('on');
+}
 
 document.addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-nav]'); if (!t) return;
-  if (t.dataset.go) { if (t.dataset.go === 'design') { S.panel = !S.panel; save(); dock(); panel(); } else { L.view = t.dataset.go; render(); } return; }
+  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-nav],[data-aout],[data-amon]'); if (!t) return;
+  if (t.dataset.aout != null) { L.audio = await call('audio_set', t.dataset.aout, null, null) || L.audio; render(); return toast('Звук идёт в: ' + (t.dataset.aout || 'устройство по умолчанию')); }
+  if (t.dataset.amon != null) { const n = t.dataset.amon, m = L.audio.mon.includes(n) ? L.audio.mon.filter((x) => x !== n) : [...L.audio.mon, n]; L.audio = await call('audio_set', null, m, null) || L.audio; return render(); }
+  if (t.dataset.go) { if (t.dataset.go === 'design') { S.panel = !S.panel; save(); dock(); panel(); } else { L.view = t.dataset.go; render(); if (L.view === 'phone') call('audio').then((d) => { if (d) { L.audio = d; if (L.view === 'phone') render(); } }); } return; }
   if (t.dataset.set) { S[t.dataset.set] = JSON.parse(t.dataset.val); save(); applyTheme(); return render(); }
   if (t.dataset.pick != null) return picker(+t.dataset.pick);
   if (t.dataset.choose) { if (pickFor === 'big') S.big = t.dataset.choose; else S.slots[pickFor] = t.dataset.choose; save(); closeModal(); return render(); }
@@ -213,7 +251,9 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.nav) return call('phone_nav', t.dataset.nav);
   const a = t.dataset.act;
   if (a === 'pickbig') picker('big');
-  else if (a === 'pair') call('pair');
+  else if (a === 'pair') showPair(await call('pair'));
+  else if (a === 'pairclose') closeModal();
+  else if (a === 'forget') { if (confirm('Забыть все подключённые телефоны? Подключить их снова можно будет по QR или коду.')) showPair(await call('forget_phones')); }
   else if (a === 'isl') { L.island = t.dataset.v; call('island_mode', L.island); panel(); toast({ phenix: 'Остров Phenix включён', windows: 'События — в уведомлениях Windows', both: 'Остров и уведомления Windows', off: 'Остров выключен' }[L.island]); }
   else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); }
   else if (a === 'folder') call('open_folder');
@@ -247,10 +287,13 @@ window.phenix = {
     else if (type === 'media') { Object.assign(L, d); if (L.view === 'phone') render(); }
     else if (type === 'mirror') { L.mirror = d; L.mirrorOn = true; const img = $('#mirror'); if (img) img.src = d; else if (L.view === 'phone') render(); }
     else if (type === 'show') { L.view = d.view || L.view; render(); }
+    else if (type === 'pair') showPair(d);
+    else if (type === 'audio') { L.audio = d; if (L.view === 'phone') render(); }
+    else if (type === 'paired') { if (pairOpen) closeModal(); toast('Телефон подключён'); }
   }
 };
 applyTheme(); render();
-window.addEventListener('pywebviewready', async () => { call('ready'); const v = await call('island_mode'); if (v) { L.island = v; panel(); } });
+window.addEventListener('pywebviewready', async () => { call('ready'); call('audio').then((d) => { if (d) L.audio = d; }); const v = await call('island_mode'); if (v) { L.island = v; panel(); } });
 </script>
 </body>
 </html>
