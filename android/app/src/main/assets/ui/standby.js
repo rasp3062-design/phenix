@@ -200,7 +200,7 @@ const Standby = (() => {
     open(c, auto) {
       if (open) return; ctx = c; open = true; L = c.L;
       if (!auto) c.N.orient('landscape');
-      c.N.keepOn(true);
+      c.N.keepOn(true); c.N.immersive && c.N.immersive(true);     // во весь экран: без часов и кнопок навигации
       document.getElementById('dock').classList.add('hide'); document.getElementById('island').style.display = 'none';
       build(); stage(); editor();
       let n = 0;
@@ -215,7 +215,7 @@ const Standby = (() => {
       if (!open) return; open = false; clearInterval(tick); edit = false;
       root.remove(); root = null;
       document.getElementById('island').style.display = '';
-      ctx.N.keepOn(false); ctx.back();
+      ctx.N.keepOn(false); ctx.N.immersive && ctx.N.immersive(false); ctx.back();
     },
     isOpen: () => open,
     update(l) { L = l; }

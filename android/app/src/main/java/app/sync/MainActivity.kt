@@ -18,6 +18,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 import java.io.File
@@ -68,6 +70,53 @@ class MainActivity : AppCompatActivity() {
     private val pickForPage = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data)); fileCallback = null
     }
+    private val askNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) openNotifSettings()
+        Island.refresh(this); islandState()
+        if (ok) Island.preview(this)
+    }
+    private fun notifGranted() = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    /** Уведомления разрешены и канал острова HyperOS не выключен. */
+    private fun notifOk(): Boolean {
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        return notifGranted() && nm.areNotificationsEnabled() &&
+            (nm.getNotificationChannel("phenix_island")?.importance ?: 1) != android.app.NotificationManager.IMPORTANCE_NONE
+    }
+
+    private fun openNotifSettings() = runCatching {
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        val ch = nm.getNotificationChannel("phenix_island")
+        val i = if (nm.areNotificationsEnabled() && ch != null && ch.importance == android.app.NotificationManager.IMPORTANCE_NONE)
+            Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, ch.id)
+        else Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        startActivity(i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+        emit("toast", JSONObject().put("text", "Включите уведомления Phenix — без них остров HyperOS не появится"))
+    }
+
+    /** Спросить разрешение; если Android больше не спрашивает (отказали дважды) — открыть настройки уведомлений. */
+    private fun fixNotifications() {
+        if (!notifGranted()) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) else if (!notifOk()) openNotifSettings()
+    }
+
+    // ---------- полноэкранный режим (StandBy, саундпад): без часов, строки состояния и кнопок навигации ----------
+    private var immersive = false
+    private fun fullScreen(on: Boolean) {
+        immersive = on
+        WindowCompat.setDecorFitsSystemWindows(window, !on)
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (on) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        }
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE   // смахнуть от края — панели появятся на пару секунд
+            if (on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && immersive) fullScreen(true)          // после шторки или другого окна снова прячем панели
+    }
+
     private val askMicSvc = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) startForegroundService(Intent(this, MicService::class.java)) else emit("toast", JSONObject().put("text", "Нет доступа к микрофону"))
     }
@@ -97,7 +146,7 @@ class MainActivity : AppCompatActivity() {
         val m = Island.mode(this)
         val st = JSONObject().put("on", m != "off").put("mode", m).put("allowed", android.provider.Settings.canDrawOverlays(this))
             .put("above", PhenixAccess.enabled()).put("own", Island.useOwn(this)).put("sys", Island.useSys(this))
-            .put("xiaomi", SysIsland.isXiaomi()).put("hyper", SysIsland.describe(this))
+            .put("xiaomi", SysIsland.isXiaomi()).put("hyper", SysIsland.describe(this)).put("notif", notifOk())
         runOnUiThread { emit("island", st) }
     }.start()
     private fun emitMedia() = emit("media", JSONObject().put("cam", CameraActivity.instance != null).put("mic", MicService.running)
@@ -123,6 +172,10 @@ class MainActivity : AppCompatActivity() {
         intent.getStringExtra("req")?.let { startMedia(it) }
         intent.getStringExtra("open")?.let { v -> web.postDelayed({ emit("open", JSONObject().put("view", v)) }, 900) }
         if (prefs.contains("pairing")) runCatching { SyncService.start(this) }
+        // Один раз спрашиваем про уведомления: без них Android не покажет остров HyperOS, поиск телефона и запросы ПК
+        if (prefs.contains("pairing") && !notifGranted() && !prefs.getBoolean("notif_asked", false)) {
+            prefs.edit().putBoolean("notif_asked", true).apply(); askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         // HyperOS иногда не умеет открыть этот экран — тогда просто пропускаем
         runCatching {
             val pm = getSystemService(PowerManager::class.java)
@@ -267,6 +320,12 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface fun accessOpen() = runOnUiThread {
             runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
+        /** Сняла ли Android защиту «настройки с ограниченным доступом» (для приложений не из магазина): yes · no · unknown. */
+        @JavascriptInterface fun restricted(): String = runCatching {
+            val ops = getSystemService(android.app.AppOpsManager::class.java)
+            val m = ops.unsafeCheckOpNoThrow("android:access_restricted_settings", applicationInfo.uid, packageName)
+            if (m == android.app.AppOpsManager.MODE_ALLOWED) "no" else if (m == android.app.AppOpsManager.MODE_DEFAULT) "unknown" else "yes"
+        }.getOrDefault("unknown")
         @JavascriptInterface fun appInfo() = runOnUiThread {
             runCatching { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
         }
@@ -286,15 +345,19 @@ class MainActivity : AppCompatActivity() {
             if (m !in setOf("auto", "system", "own", "both", "off")) return@runOnUiThread
             Island.setMode(this@MainActivity, m)
             Thread {
-                val own = Island.useOwn(this@MainActivity)
+                val own = Island.useOwn(this@MainActivity); val sys = Island.useSys(this@MainActivity)
                 runOnUiThread {
                     if (own && !android.provider.Settings.canDrawOverlays(this@MainActivity))
                         runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+                    else if (sys && !notifOk()) fixNotifications()
                     Island.refresh(this@MainActivity); islandState()
+                    if (sys && notifOk()) Island.preview(this@MainActivity)     // сразу показать, что остров HyperOS работает
                 }
             }.start()
         }
         @JavascriptInterface fun islandState() = this@MainActivity.islandState()
+        @JavascriptInterface fun notifFix() = runOnUiThread { fixNotifications() }
+        @JavascriptInterface fun immersive(on: Boolean) = runOnUiThread { fullScreen(on) }
         @JavascriptInterface fun online(): Boolean = SyncService.isOnline()
         @JavascriptInterface fun exit() = runOnUiThread { moveTaskToBack(true) }
     }

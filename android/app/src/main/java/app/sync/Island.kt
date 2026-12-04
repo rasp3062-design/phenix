@@ -80,6 +80,12 @@ object Island {
         view = null; wm = null; lp = null; host = null
     }
 
+    /** Пробное событие сразу после выбора режима — видно, что системный остров работает, даже без компьютера. */
+    fun preview(ctx: Context) = main.post {
+        if (!SysIsland.enabled) return@post
+        SysIsland.event("ok", "Остров HyperOS включён", if (SyncService.isOnline()) "Здесь будут события компьютера" else "Компьютер не на связи — остров появится, когда он подключится", 5000)
+    }
+
     // ---------- события ----------
     fun online(on: Boolean, name: String? = null) = main.post {
         SysIsland.online(on, name)

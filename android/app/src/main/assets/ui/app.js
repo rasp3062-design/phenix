@@ -2,7 +2,7 @@
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
 const N = window.Native || { cmd: () => '', pickFile() {}, sendClip() {}, pair() {}, openFile() {}, vibrate() {}, orient() {}, keepOn() {}, ready() {},
-  screen() {}, screenSeq: () => 0, input() {}, media() {}, mediaState() {}, accessOpen() {}, appInfo() {}, padUpload() {}, padPlay() {}, padStop() {}, padMonitor() {}, padHas() {}, audioDevs() {}, audioSet() {}, pairCode() {}, online: () => false, island() {}, islandMode() {}, islandState() {} };
+  screen() {}, screenSeq: () => 0, input() {}, media() {}, mediaState() {}, accessOpen() {}, appInfo() {}, restricted: () => 'unknown', padUpload() {}, padPlay() {}, padStop() {}, padMonitor() {}, padHas() {}, audioDevs() {}, audioSet() {}, pairCode() {}, online: () => false, island() {}, islandMode() {}, islandState() {}, notifFix() {}, immersive() {} };
 const vib = (ms) => { try { N.vibrate(ms); } catch (e) {} };
 
 // ---------- настройки (сохраняются) ----------
@@ -244,6 +244,7 @@ function vDesign() {
    <span style="display:flex;justify-content:center;padding:8px 0 4px"><span class="isl-demo ${on ? 'on' : ''}"><i></i><s></s><b>38%</b></span></span>
    <span><b style="display:block;font-size:16px">Динамический остров</b><span class="hint" style="margin:0">${now}</span></span>
    <div class="chips">${MODES.map(([v, n]) => `<button class="chip spring press ${M === v ? 'sel' : ''}" data-act="islm" data-v="${v}">${n}</button>`).join('')}</div>
+   ${I_.sys && I_.notif === false ? `<button class="navcard spring press" data-act="notiffix" style="background:rgba(255,90,95,.14);box-shadow:inset 0 0 0 1.5px var(--red)"><span class="fic" style="background:rgba(255,90,95,.2);color:var(--red)">${svg('M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0')}</span><span><b style="display:block">Уведомления Phenix выключены</b><span class="hint" style="margin:0">Без них остров HyperOS не появится. Нажмите, чтобы включить</span></span></button>` : ''}
    <span class="hint" style="margin:0">«HyperOS» — системный Суперостров Xiaomi HyperOS 3, «Phenix» — своя капсула вокруг камеры на любом телефоне, «Авто» — системный, если Xiaomi его разрешает, иначе свой.${I_.hyper ? '<br>' + I_.hyper : ''}</span>
   </div>
   ${designGroups(true)}
@@ -256,6 +257,18 @@ function vDesign() {
 // ---------- выбор показателя ----------
 let pickFor = null;
 function sheet(html) { $('#sheet').innerHTML = `<div class="grab"></div>${html}`; $('#sheet').classList.add('on'); $('#scrim').classList.add('on'); }
+// «Управление Phenix»: Android 13+ прячет спец. возможности от приложений не из магазина — ведём по шагам
+function accessGuide() {
+  const r = N.restricted ? N.restricted() : 'unknown', free = r === 'no';
+  sheet(`<div style="display:flex;flex-direction:column;gap:14px;padding:0 4px">
+   <b style="font-size:19px">Управление телефоном с ПК</b>
+   <span class="hint" style="margin:0">Android защищает этот доступ у приложений, установленных не из магазина, и пишет «Доступ для приложения запрещён». Снять защиту можете только вы — это 2 шага.</span>
+   <div class="step ${free ? 'ok' : 'cur'}" style="align-items:flex-start"><b>${free ? svg('M5 12l5 5 9-10', 14) : '1'}</b><span><span style="display:block;color:var(--text);font-weight:600">Разрешите ограниченные настройки</span>${free ? 'Уже разрешено' : 'Откроются «Сведения о приложении» Phenix: нажмите ⋮ вверху справа → «Разрешить ограниченные настройки» и подтвердите. Если такого пункта нет — сначала сделайте шаг 2 (появится окно «Доступ запрещён»), закройте его и вернитесь сюда.'}</span></div>
+   ${free ? '' : '<button class="btn spring press" data-act="acc1" style="background:var(--chip)">Открыть сведения о Phenix</button>'}
+   <div class="step ${free ? 'cur' : ''}" style="align-items:flex-start"><b>2</b><span><span style="display:block;color:var(--text);font-weight:600">Включите «Управление Phenix»</span>Спец. возможности → Скачанные приложения → Управление Phenix → включить.</span></div>
+   <button class="btn spring press ${free ? 'pri' : ''}" data-act="acc2" style="${free ? '' : 'background:var(--chip)'}">Открыть спец. возможности</button>
+  </div>`);
+}
 function closeSheet() { $('#sheet').classList.remove('on'); $('#scrim').classList.remove('on'); pickFor = null; }
 function picker(slot) {
   pickFor = slot;
@@ -321,7 +334,10 @@ document.addEventListener('click', (e) => {
   else if (a === 'pad') Soundpad.open(ctx);
   else if (a === 'pcscreen') PcScreen.open(ctx);
   else if (a === 'islm') { const m = t.dataset.v; L.isl.mode = m; L.isl.on = m !== 'off'; if (N.islandMode) N.islandMode(m); else N.island(m !== 'off'); vib(10); render(); }
-  else if (a === 'access') { if (L.media.access) island('Управление уже включено'); else N.accessOpen(); }
+  else if (a === 'notiffix') N.notifFix && N.notifFix();
+  else if (a === 'access') { if (L.media.access) island('Управление уже включено'); else accessGuide(); }
+  else if (a === 'acc1') N.appInfo();
+  else if (a === 'acc2') { closeSheet(); N.accessOpen(); }
   else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); island('Оформление сброшено'); }
 });
 $('#scrim').addEventListener('click', closeSheet);

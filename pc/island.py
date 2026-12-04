@@ -25,6 +25,11 @@ M = 10                      # отступ капсулы от края окна
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, W.WPARAM, W.LPARAM)
+
+
+class MSLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("pt", W.POINT), ("mouseData", W.DWORD), ("flags", W.DWORD), ("time", W.DWORD), ("extra", ctypes.c_size_t)]
 
 
 class WNDCLASSEX(ctypes.Structure):
@@ -71,6 +76,8 @@ def _api():
         (k.GetModuleHandleW, [W.LPCWSTR], W.HMODULE),
         (u.FindWindowW, [W.LPCWSTR, W.LPCWSTR], W.HWND), (u.FindWindowExW, [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR], W.HWND),
         (u.MonitorFromPoint, [W.POINT, W.DWORD], W.HMONITOR),
+        (u.SetWindowsHookExW, [ctypes.c_int, HOOKPROC, W.HINSTANCE, W.DWORD], W.HHOOK),
+        (u.UnhookWindowsHookEx, [W.HHOOK], W.BOOL), (u.CallNextHookEx, [W.HHOOK, ctypes.c_int, W.WPARAM, W.LPARAM], LRESULT),
     ]:
         f.argtypes, f.restype = a, r
     try:
@@ -181,6 +188,7 @@ class NativeIsland:
         self.later = []   # (время, функция) — отложенные действия в потоке окна
         self.fade = 1.0
         self.style = "float"; self.restyle = False
+        self.hook = None; self.away_click = False; self.scr = (0, 0, 0, 0)   # клик мимо раскрытой карточки
 
     # ---------- вид острова ----------
     def set_style(self, style):
@@ -355,6 +363,25 @@ class NativeIsland:
             with self.lock: self._activity("up" if n else "off", title, sub if n else "", 3200, None, "" if n and self.P["online"] else "warn" if n else "bad")
         with self.lock: self.later.append((time.time() + 0.35, lambda: threading.Thread(target=send, daemon=True).start()))
 
+    # ---------- клик мимо раскрытой карточки — сразу свернуть ----------
+    def _mouse(self, n, wp, lp):
+        try:
+            if n >= 0 and wp in (0x0201, 0x0204, 0x0207):          # нажата левая, правая или средняя кнопка
+                pt = MSLLHOOKSTRUCT.from_address(lp).pt; x1, y1, x2, y2 = self.scr
+                if not (x1 <= pt.x <= x2 and y1 <= pt.y <= y2): self.away_click = True
+        except Exception:
+            pass
+        return self.u.CallNextHookEx(self.hook, n, wp, lp)
+
+    def _hook_set(self, on):
+        """Слежка за мышью нужна только пока карточка раскрыта — в остальное время хука нет."""
+        u = self.u
+        if on and not self.hook:
+            self.away_click = False; self._hp = HOOKPROC(self._mouse)
+            self.hook = u.SetWindowsHookExW(14, self._hp, self.kk.GetModuleHandleW(None), 0)   # WH_MOUSE_LL
+        elif not on and self.hook:
+            u.UnhookWindowsHookEx(self.hook); self.hook = None
+
     def _wndproc(self, h, m, wp, lp):
         try:
             if m == 0x0113:                                  # WM_TIMER
@@ -413,7 +440,11 @@ class NativeIsland:
             w, h = self.cur; x0 = self._x0(w)
             lx, ly = (pt.x - self.pos[0]) / self.k, (pt.y - self.pos[1]) / self.k - self._y0(h)
             inside = x0 <= lx <= x0 + w and 0 <= ly <= h
-            if self.state == "expanded":
+            k = self.k; fw, fh = max(w, self.tgt[0]), max(h, self.tgt[1]); fx = self._x0(fw)   # пока карточка растёт — её итоговый размер
+            self.scr = (self.pos[0] + int(fx * k), self.pos[1] + int(self._y0(fh) * k), self.pos[0] + int((fx + fw) * k), self.pos[1] + int((self._y0(fh) + fh) * k))
+            if self.state == "expanded" and self.away_click:
+                self.away_click = False; self._go("compact")
+            elif self.state == "expanded":
                 if inside: self.out_since = None
                 elif self.out_since is None: self.out_since = now
                 elif now - self.out_since > 1.4: self._go("compact")
@@ -426,6 +457,7 @@ class NativeIsland:
                 self.cur = [self.frm[i] + (self.tgt[i] - self.frm[i]) * e for i in (0, 1)]
                 self.fade = min(1.0, max(0.0, (now - self.t0 - 0.1) / 0.3))
                 if t >= 1: self.frm = None; self.cur = list(self.tgt); self.fade = 1.0
+            self._hook_set(self.state == "expanded" and not self.hidden)
             if not (anim or self.dirty) or self.hidden: return
             self.dirty = False
             img = self._render()
