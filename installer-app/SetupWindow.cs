@@ -275,8 +275,7 @@ namespace PhenixSetup
                         if (p != null)
                         {
                             pin.Inlines.Clear();
-                            pin.Inlines.Add(new System.Windows.Documents.Run("Без камеры: «Ввести код» в приложении (в той же сети Wi‑Fi)
-"));
+                            pin.Inlines.Add(new System.Windows.Documents.Run("Без камеры: «Ввести код» в приложении (в той же сети Wi‑Fi)\n"));
                             pin.Inlines.Add(new System.Windows.Documents.Run(p) { FontSize = 26, FontWeight = FontWeights.Bold, Foreground = Ui.Text });
                             pin.Visibility = Visibility.Visible;
                         }
