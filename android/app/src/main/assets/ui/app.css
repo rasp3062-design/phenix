@@ -87,3 +87,50 @@ textarea{width:100%;min-height:84px;border-radius:16px;background:var(--chip);pa
 /* саундпад (z-index 85) открыт — его листы настроек должны быть поверх */
 body:has(#pad) #scrim{z-index:90}body:has(#pad) #sheet{z-index:95}
 .keys{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.keys button{height:52px;border-radius:16px;background:var(--chip);color:var(--text);display:flex;align-items:center;justify-content:center}
+/* ---------- полноэкранные режимы не прокручивают страницу под собой ---------- */
+html.locked,html.locked body{overflow:hidden}
+/* ---------- экран правки: сверху превью, снизу настройки ---------- */
+#ed{position:fixed;inset:0;z-index:95;background:var(--bg);display:flex;flex-direction:column;animation:edin .38s cubic-bezier(.32,1.25,.5,1) both}
+#ed.out{animation:edout .26s ease-in both}
+@keyframes edin{from{opacity:0;transform:translateY(40px)}to{opacity:1;transform:none}}
+@keyframes edout{to{opacity:0;transform:translateY(40px)}}
+#ed>header{flex:none;display:flex;align-items:center;gap:10px;padding:calc(var(--safeT) + 10px) 12px 10px}
+#ed>header b{flex:1;font-size:18px}
+#ed>header [data-ed=close]{width:44px;height:44px;border-radius:22px;background:var(--chip);display:flex;align-items:center;justify-content:center}
+#ed>header [data-ed=save]{height:44px;padding:0 18px;border-radius:22px;background:var(--acc);color:#07140C;font-weight:700;font-size:15px;transition:opacity .25s,background .25s}
+#ed>header [data-ed=save].off{background:var(--chip);color:var(--sub);opacity:.7}
+#edWrap{flex:1;min-height:0;display:flex;flex-direction:column}
+#edPrev{flex:none;margin:0 12px;border-radius:24px;overflow:hidden;position:relative;touch-action:pan-y;box-shadow:0 0 0 1px var(--line)}
+#edBody{flex:1;min-height:0;overflow:auto;padding:14px 14px calc(var(--safeB) + 24px);display:flex;flex-direction:column;gap:16px;overscroll-behavior:contain}
+@media (orientation:landscape){#edWrap{flex-direction:row}#edPrev{flex:0 0 55%;align-self:flex-start}#edBody{padding-top:0}}
+.edg{display:flex;flex-direction:column;gap:8px}.edg>b{font-size:14px;color:var(--sub);font-weight:600;margin:0 4px}
+.edcol{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px 0 6px;border-radius:14px;background:var(--chip);font-size:14px;color:var(--sub)}
+.edcol input{width:32px;height:32px;border:0;padding:0;background:none;border-radius:10px}
+.edtpls{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 6px;scroll-snap-type:x mandatory}
+.edtpl{flex:none;scroll-snap-align:start;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--sub)}
+.edtpl>span{width:104px;height:50px;border-radius:12px;display:flex;align-items:center;justify-content:space-around;padding:0 8px;box-shadow:0 0 0 1px var(--line);transition:box-shadow .25s}
+.edtpl>span i{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center}.edtpl>span s{width:16px;height:16px;border-radius:50%;border:2.5px solid}
+.edtpl.sel{color:var(--text)}.edtpl.sel>span{box-shadow:0 0 0 2.5px var(--a)}
+.sbprev{position:absolute;left:0;top:0;width:844px;height:390px;transform-origin:0 0;overflow:hidden}
+#edAsk{position:absolute;inset:0;z-index:2;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .25s}
+#edAsk.on{opacity:1;pointer-events:auto}
+#edAsk>div{width:min(320px,86vw);background:var(--card);border-radius:28px;padding:22px;display:flex;flex-direction:column;gap:8px;transform:scale(.92);transition:transform .35s cubic-bezier(.34,1.56,.64,1)}
+#edAsk.on>div{transform:none}
+#edAsk b{font-size:19px}#edAsk span{color:var(--sub);font-size:14px}
+#edAsk>div>div{display:flex;gap:10px;margin-top:10px}#edAsk>div>div button{flex:1;height:50px;border-radius:18px;background:var(--chip);font-weight:600;font-size:15px}
+#edAsk [data-ed=yes]{background:var(--acc);color:#07140C}
+/* превью острова в редакторе */
+.islprev{display:flex;flex-direction:column;align-items:center;gap:16px;padding:22px 12px;background:linear-gradient(160deg,#2a2d3a,#15161c)}
+.islc{display:flex;align-items:center;gap:8px;height:34px;padding:0 14px;border-radius:17px;background:#000;color:#F5F5F7;font-size:13px;min-width:132px;justify-content:space-between}
+.islc i{width:9px;height:9px;border-radius:50%}
+.isle{width:min(330px,100%);background:#000;border-radius:30px;padding:16px 18px;color:#F5F5F7;display:flex;flex-direction:column;gap:14px}
+.isle header{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600}.isle header i{width:9px;height:9px;border-radius:50%}.isle header span{margin-left:auto;font-size:12px;color:#A3A3AA;font-weight:400}
+.isle .rr{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center;font-size:11px;color:#A3A3AA}
+.isle .rr svg{display:block;margin:0 auto 4px}
+.isle .bb{display:flex;gap:8px}.isle .bb span{flex:1;height:36px;border-radius:18px;background:#1E1E21;display:flex;align-items:center;justify-content:center;font-size:13px}
+.ord{display:flex;align-items:center;gap:8px;min-height:48px;padding:0 6px 0 14px;border-radius:14px;background:var(--chip)}
+.ord b{flex:1;font-weight:500;font-size:14px}.ord button{width:38px;height:38px;border-radius:12px;background:var(--card);display:flex;align-items:center;justify-content:center;color:var(--sub)}
+.ord button:disabled{opacity:.3}
+.edin{height:48px;border:0;outline:none;border-radius:14px;background:var(--chip);color:var(--text);padding:0 14px;font:500 15px inherit}
+.edin:focus{box-shadow:inset 0 0 0 2px var(--acc)}
+.edtpls{scrollbar-width:none}.edtpls::-webkit-scrollbar{display:none}

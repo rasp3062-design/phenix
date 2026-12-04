@@ -80,6 +80,9 @@ object Island {
         view = null; wm = null; lp = null; host = null
     }
 
+    /** Новые настройки острова из «Изменить остров». */
+    fun reconfigure(ctx: Context) = main.post { view?.reconfigure(); SysIsland.reconfigure() }
+
     /** Пробное событие сразу после выбора режима — видно, что системный остров работает, даже без компьютера. */
     fun preview(ctx: Context) = main.post {
         if (!SysIsland.enabled) return@post
@@ -115,7 +118,7 @@ object Island {
 class IslandView(ctx: Context) : View(ctx) {
     enum class Mode { COMPACT, ACTIVITY, EXPANDED }
     private val d = resources.displayMetrics.density
-    private val acc = 0xFF2BD96B.toInt()
+    private var acc = IslandCfg.color(ctx)
     var place: (Int, Int) -> Unit = { _, _ -> }
     var mode = Mode.COMPACT
     var online = SyncService.isOnline(); var name = "Компьютер"; var stats = JSONObject()
@@ -133,6 +136,8 @@ class IslandView(ctx: Context) : View(ctx) {
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val icP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = acc }
+    /** Перечитать настройки острова (цвет, название, кнопки). */
+    fun reconfigure() { acc = IslandCfg.color(context); relayout(); invalidate() }
     private val btnRects = mutableListOf<Pair<RectF, String>>()
 
     fun start() {
@@ -217,7 +222,7 @@ class IslandView(ctx: Context) : View(ctx) {
             dot.color = col; dot.alpha = a; c.drawCircle(x, cy, 3.5f * d, dot); x += 12 * d
         }
         txt.textSize = 13 * d; txt.alpha = a
-        val s = if (!online) "ПК" else stats.optDouble("cpu", -1.0).let { if (it < 0) "ПК" else "${it.toInt()}%" }
+        val s = IslandCfg.compact(context, online, stats)
         c.drawText(s, l + curW - 14 * d - txt.measureText(s), cy + 4.5f * d, txt)
     }
 
@@ -263,7 +268,7 @@ class IslandView(ctx: Context) : View(ctx) {
         txt.textSize = 16 * d; txt.alpha = a; subP.textSize = 12.5f * d; subP.alpha = a
         dot.color = if (online) acc else 0xFFFF5A5F.toInt(); dot.alpha = a
         c.drawCircle(l + pad + 4 * d, y - 5 * d, 4.5f * d, dot)
-        c.drawText(TextUtilsEllipsize(name, txt, curW / 2), l + pad + 16 * d, y, txt)
+        c.drawText(TextUtilsEllipsize(IslandCfg.name(context, name), txt, curW / 2), l + pad + 16 * d, y, txt)
         val st = if (online) "на связи" else "нет связи"
         c.drawText(st, l + curW - pad - subP.measureText(st), y, subP)
         // кольца
@@ -280,8 +285,9 @@ class IslandView(ctx: Context) : View(ctx) {
         }
         // кнопки
         btnRects.clear()
-        val by = curH - 50 * d; val bh = 38 * d; val bw = (curW - 2 * pad - 3 * 8 * d) / 4
-        val btns = listOf("lock" to "Блок", "sleep" to "Сон", "screen" to "Экран", "open" to "Phenix")
+        val btns = IslandCfg.buttons(context).map { it to IslandCfg.ALL[it]!! }
+        if (btns.isEmpty()) return
+        val by = curH - 50 * d; val bh = 38 * d; val bw = (curW - 2 * pad - (btns.size - 1) * 8 * d) / btns.size
         val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E1E21.toInt(); alpha = a }
         txt.textSize = 13 * d
         for ((i, b) in btns.withIndex()) {
@@ -315,12 +321,8 @@ class IslandView(ctx: Context) : View(ctx) {
                 removeCallbacks(longPress)
                 if (mode == Mode.EXPANDED) {
                     val hit = btnRects.firstOrNull { it.first.contains(e.x, e.y) }?.second
-                    when (hit) {
-                        "lock", "sleep" -> { SyncService.command(hit); performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM); collapse() }
-                        "screen" -> { openApp("pcscreen"); collapse() }
-                        "open" -> { openApp(null); collapse() }
-                        null -> collapse()
-                    }
+                    if (hit != null) { IslandCfg.run(context, hit); performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM) }
+                    collapse()
                 } else if (icon == "ring" && mode == Mode.ACTIVITY) { Phone.stopRing(context); collapse() }
                 else { removeCallbacks(back); performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); go(Mode.EXPANDED) }
                 return true
@@ -330,7 +332,5 @@ class IslandView(ctx: Context) : View(ctx) {
         return true
     }
 
-    private fun openApp(view: String?) {
-        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).apply { if (view != null) putExtra("open", view) })
-    }
+    private fun openApp(view: String?) = IslandCfg.open(context, view)
 }

@@ -245,13 +245,70 @@ function vDesign() {
    <span><b style="display:block;font-size:16px">Динамический остров</b><span class="hint" style="margin:0">${now}</span></span>
    <div class="chips">${MODES.map(([v, n]) => `<button class="chip spring press ${M === v ? 'sel' : ''}" data-act="islm" data-v="${v}">${n}</button>`).join('')}</div>
    ${I_.sys && I_.notif === false ? `<button class="navcard spring press" data-act="notiffix" style="background:rgba(255,90,95,.14);box-shadow:inset 0 0 0 1.5px var(--red)"><span class="fic" style="background:rgba(255,90,95,.2);color:var(--red)">${svg('M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0')}</span><span><b style="display:block">Уведомления Phenix выключены</b><span class="hint" style="margin:0">Без них остров HyperOS не появится. Нажмите, чтобы включить</span></span></button>` : ''}
+   <div class="chips"><button class="chip spring press" data-act="isledit">Изменить остров</button><button class="chip spring press" data-act="islbtns">Изменить кнопки</button></div>
    <span class="hint" style="margin:0">«HyperOS» — системный Суперостров Xiaomi HyperOS 3, «Phenix» — своя капсула вокруг камеры на любом телефоне, «Авто» — системный, если Xiaomi его разрешает, иначе свой.${I_.hyper ? '<br>' + I_.hyper : ''}</span>
   </div>
   ${designGroups(true)}
-  <button class="navcard spring press" data-act="standby"><span class="fic">${svg(I.standby)}</span><span><b style="display:block">Режим StandBy</b><span class="hint" style="margin:0">Шаблоны, фото, защита от выгорания</span></span></button>
+  <button class="navcard spring press" data-act="sbedit"><span class="fic">${svg(I.standby)}</span><span style="flex:1"><b style="display:block">Изменить StandBy</b><span class="hint" style="margin:0">Шаблоны, виджеты, цвета, фото, защита от выгорания</span></span></button>
+  <button class="navcard spring press" data-act="standby"><span class="fic">${svg(I.standby)}</span><span><b style="display:block">Открыть StandBy</b><span class="hint" style="margin:0">Включается и сам на зарядке, если повернуть телефон</span></span></button>
   <button class="navcard spring press" data-act="code"><span class="fic">${svg(I.qr)}</span><span><b style="display:block">Подключить по коду</b><span class="hint" style="margin:0">6 цифр с экрана Phenix на компьютере</span></span></button>
   <button class="navcard spring press" data-act="pair"><span class="fic">${svg(I.qr)}</span><span><b style="display:block">Подключить другой компьютер</b><span class="hint" style="margin:0">Сканировать новый QR-код</span></span></button>
   <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub)">Сбросить оформление</button>`;
+}
+
+
+// ---------- «Изменить остров» и «Изменить кнопки» ----------
+const IBTN = { lock: 'Блок', sleep: 'Сон', screen: 'Экран', open: 'Phenix', play: 'Пауза', next: 'Дальше', mute: 'Звук', pad: 'Звуки' };
+const IBTN_HINT = { lock: 'Заблокировать ПК', sleep: 'Отправить ПК в сон', screen: 'Открыть экран ПК', open: 'Открыть Phenix', play: 'Музыка на ПК: пауза или воспроизведение', next: 'Следующий трек на ПК', mute: 'Выключить или включить звук ПК', pad: 'Открыть саундпад' };
+const ICOL = ['#2BD96B', '#0A84FF', '#64D2FF', '#BF5AF2', '#FF375F', '#FF9F0A', '#FFD60A', '#F5F5F7'];
+const ISHOW = [['cpu', 'Загрузка CPU'], ['ram', 'Память'], ['temp', 'Температура'], ['time', 'Время'], ['none', 'Ничего']];
+function islCfg() {
+  let o = {}; try { o = JSON.parse((N.islandCfg ? N.islandCfg() : localStorage.getItem('phenix.isl')) || '{}'); } catch (e) {}
+  return Object.assign({ name: '', color: '#2BD96B', show: 'cpu', buttons: ['lock', 'sleep', 'screen', 'open'] }, o);
+}
+function islPreview(d) {
+  const nm = esc(d.name.trim() || L.host), c = d.color;
+  const sv = { cpu: L.m.cpu != null ? Math.round(L.m.cpu) + '%' : '24%', ram: L.m.ram != null ? Math.round(L.m.ram) + '%' : '41%', temp: L.m.temp != null ? Math.round(L.m.temp) + '°' : '52°', time: new Date().toTimeString().slice(0, 5), none: '' }[d.show];
+  const ring = (v, n) => `<span><svg width="38" height="38" viewBox="0 0 38 38"><circle cx="19" cy="19" r="15" fill="none" stroke="#2F2F34" stroke-width="4"/><circle cx="19" cy="19" r="15" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round" stroke-dasharray="94.2" stroke-dashoffset="${94.2 * (1 - v / 100)}" transform="rotate(-90 19 19)"/></svg>${n}</span>`;
+  return `<div class="islprev"><span class="islc"><i style="background:${c}"></i><b style="font-weight:500">${sv}</b></span>
+    <div class="isle"><header><i style="background:${c}"></i>${nm}<span>на связи</span></header>
+    <div class="rr">${ring(L.m.cpu ?? 24, 'CPU')}${ring(L.m.ram ?? 41, 'RAM')}${ring(L.m.disk ?? 63, 'Диск')}${ring(L.m.temp ?? 52, '°C')}</div>
+    ${d.buttons.length ? `<div class="bb">${d.buttons.map((k) => `<span>${IBTN[k]}</span>`).join('')}</div>` : ''}</div></div>`;
+}
+function islBody(d) {
+  const up = svg('M6 15l6-6 6 6', 18), dn = svg('M6 9l6 6 6-6', 18), x = svg('M6 6l12 12M18 6 6 18', 16);
+  const free = Object.keys(IBTN).filter((k) => !d.buttons.includes(k));
+  return `<div class="edg"><b>Название</b><input class="edin" data-e-name maxlength="24" value="${esc(d.name)}" placeholder="${esc(L.host)} — как у компьютера"></div>
+    <div class="edg"><b>Цвет</b><div class="chips">${ICOL.map((c) => `<button class="sw spring press ${d.color.toUpperCase() === c ? 'sel' : ''}" data-e="col" data-v="${c}" style="background:${c}" aria-label="Цвет ${c}"></button>`).join('')}
+      <label class="edcol"><input type="color" value="${d.color}" data-e-color>Свой</label></div></div>
+    <div class="edg"><b>В маленьком острове</b><div class="chips">${ISHOW.map(([k, n]) => `<button class="chip spring press ${d.show === k ? 'sel' : ''}" data-e="show" data-v="${k}">${n}</button>`).join('')}</div></div>
+    <div class="edg" id="edBtns"><b>Кнопки (до 4, порядок как на острове)</b>
+      ${d.buttons.map((k, i) => `<div class="ord"><b>${IBTN[k]} <span class="hint" style="margin:0;font-weight:400">· ${IBTN_HINT[k]}</span></b>
+        <button data-e="up" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Выше">${up}</button><button data-e="dn" data-i="${i}" ${i < d.buttons.length - 1 ? '' : 'disabled'} aria-label="Ниже">${dn}</button><button data-e="rm" data-i="${i}" aria-label="Убрать">${x}</button></div>`).join('') || '<span class="hint">Кнопок нет — остров покажет только показатели</span>'}
+      ${d.buttons.length < 4 ? `<div class="chips">${free.map((k) => `<button class="chip spring press" data-e="add" data-v="${k}">+ ${IBTN[k]}</button>`).join('')}</div>` : ''}
+      <span class="hint">Системный остров HyperOS показывает первые 3 кнопки.</span></div>
+    <button class="btn spring press" data-e="def" style="background:var(--chip)">Как было по умолчанию</button>`;
+}
+function islandEdit(focus) {
+  Editor.open({
+    title: focus === 'buttons' ? 'Кнопки острова' : 'Изменить остров', draft: islCfg(), preview: islPreview, body: islBody,
+    click(t, d) {
+      const a = t.dataset.e, i = +t.dataset.i; vib(6);
+      if (a === 'col') d.color = t.dataset.v;
+      else if (a === 'show') d.show = t.dataset.v;
+      else if (a === 'add' && d.buttons.length < 4) d.buttons.push(t.dataset.v);
+      else if (a === 'rm') d.buttons.splice(i, 1);
+      else if (a === 'up' && i > 0) [d.buttons[i - 1], d.buttons[i]] = [d.buttons[i], d.buttons[i - 1]];
+      else if (a === 'dn' && i < d.buttons.length - 1) [d.buttons[i + 1], d.buttons[i]] = [d.buttons[i], d.buttons[i + 1]];
+      else if (a === 'def') Object.assign(d, { name: '', color: '#2BD96B', show: 'cpu', buttons: ['lock', 'sleep', 'screen', 'open'] });
+      else return;
+      return 'all';
+    },
+    input(t, d) { if (t.dataset.eName != null) { d.name = t.value; return 'prev'; } if (t.dataset.eColor != null) { d.color = t.value.toUpperCase(); return 'prev'; } },
+    change(t, d) { if (t.dataset.eColor != null) return 'body'; },
+    save(d) { d.name = d.name.trim(); const j = JSON.stringify(d); if (N.islandCfgSet) N.islandCfgSet(j); else localStorage.setItem('phenix.isl', j); island('Остров сохранён'); }
+  });
+  if (focus === 'buttons') setTimeout(() => { const b = document.getElementById('edBtns'); b && b.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120);
 }
 
 // ---------- выбор показателя ----------
@@ -331,6 +388,9 @@ document.addEventListener('click', (e) => {
   else if (a === 'lock') send('lock');
   else if (a === 'cancel') send('cancel');
   else if (a === 'standby') Standby.open(ctx);
+  else if (a === 'sbedit') Standby.edit(ctx);
+  else if (a === 'isledit') islandEdit();
+  else if (a === 'islbtns') islandEdit('buttons');
   else if (a === 'pad') Soundpad.open(ctx);
   else if (a === 'pcscreen') PcScreen.open(ctx);
   else if (a === 'islm') { const m = t.dataset.v; L.isl.mode = m; L.isl.on = m !== 'off'; if (N.islandMode) N.islandMode(m); else N.island(m !== 'off'); vib(10); render(); }
@@ -396,7 +456,7 @@ window.phenix = {
     else if (type === 'media') { L.media = Object.assign(L.media, d); if (L.view === 'remote') render(); }
     else if (type === 'toast') island(d.text, 3500);
     else if (type === 'island') { L.isl = d; if (L.view === 'design') render(); }
-    else if (type === 'open') { if (d.view === 'pcscreen' && L.online) PcScreen.open(ctx); }
+    else if (type === 'open') { if (d.view === 'pcscreen' && L.online) PcScreen.open(ctx); else if (d.view === 'pad') Soundpad.open(ctx); }
     else if (type === 'cam' && d.err) island('Камера: ' + d.err, 4500);
     else if (type === 'mic' && d.err) island(d.err, 5000);
     else if (type === 'pad_has' || type === 'pad_err' || type === 'audio_devs') Soundpad.event(type, d);
@@ -406,7 +466,7 @@ window.phenix = {
       else { CODE.msg = d.err || 'Не получилось'; CODE.bad = true; vib(30); if (L.view === 'code') render(); }
     }
     else if (type === 'back' && L.view === 'code') go(L.online ? 'design' : 'setup');
-    else if (type === 'back') { if (PcScreen.isOpen()) PcScreen.close(); else if (Standby.isOpen()) Standby.close(); else if (Soundpad.isOpen()) Soundpad.close(); else if (L.view !== 'home' && L.online) go('home'); else N.exit && N.exit(); }
+    else if (type === 'back') { if (Editor.isOpen()) Editor.back(); else if (PcScreen.isOpen()) PcScreen.close(); else if (Standby.isOpen()) Standby.close(); else if (Soundpad.isOpen()) Soundpad.close(); else if (L.view !== 'home' && L.online) go('home'); else N.exit && N.exit(); }
   }
 };
 

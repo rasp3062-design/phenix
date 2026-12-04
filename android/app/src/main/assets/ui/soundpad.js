@@ -62,11 +62,15 @@ const Soundpad = (() => {
       const row = (n, on, attr) => `<button class="chip ${on ? 'sel' : ''}" ${attr}="${ctx.esc(n)}" style="text-align:left">${ctx.esc(n === '' ? 'Устройство по умолчанию' : n)}${n && n === AD.cable ? ' · микрофон' : ''}</button>`;
       sheet.innerHTML = `<div class="grab"></div><div id="devSheet" style="display:flex;flex-direction:column;gap:12px"><b style="font-size:17px">Звук на компьютере</b>
        ${AD.list ? `<span style="font-size:12px;font-weight:600;color:var(--sub)">Куда играть (туда же идёт голос, если телефон — микрофон)</span>
-       <div class="chips">${all.map((n) => row(n, n === AD.out, 'data-dout')).join('')}</div>
+       ${AD.cable ? `<button class="chip ${AD.out === AD.cable ? 'sel' : ''}" data-dout="${ctx.esc(AD.cable)}" style="text-align:left;min-height:54px"><b style="display:block;font-size:14px">В микрофон — для Discord и игр</b><span style="font-size:12px">${ctx.esc(AD.cable)}</span></button>` : '<div style="font-size:12px;color:var(--sub);line-height:1.45">Чтобы звуки шли в микрофон, установите на ПК бесплатный драйвер VB-CABLE (vb-audio.com/Cable) и перезапустите Phenix.</div>'}
+       <div class="chips">${all.filter((n) => n !== AD.cable).map((n) => row(n, n === AD.out, 'data-dout')).join('')}</div>
+       ${AD.cable && AD.out === AD.cable ? `<span style="font-size:12px;font-weight:600;color:var(--sub)">Ваш микрофон (его голос пойдёт вместе со звуками)</span>
+       <div class="chips">${['-', '', ...(AD.inputs || [])].map((n) => `<button class="chip ${(AD.inp == null ? '-' : AD.inp) === n ? 'sel' : ''}" data-dinp="${ctx.esc(n)}" style="text-align:left">${n === '-' ? 'Не подмешивать' : n === '' ? 'Микрофон Windows по умолчанию' : ctx.esc(n)}</button>`).join('')}</div>` : ''}
        <span style="font-size:12px;font-weight:600;color:var(--sub)">Слышать ещё и в</span>
        <div class="chips">${all.filter((n) => n !== AD.out).map((n) => row(n, (AD.mon || []).includes(n), 'data-dmon')).join('')}</div>
-       <div style="font-size:12px;color:var(--sub);line-height:1.45">Чтобы звуки слышали в Discord или игре, выберите «CABLE Input» здесь и микрофон «CABLE Output» в программе. Наушники или колонки — чтобы слышать самому.</div>` : '<div style="font-size:13px;color:var(--sub)">Спрашиваю компьютер…</div>'}</div>`;
+       <div style="font-size:12px;color:var(--sub);line-height:1.45">В Discord или игре выберите микрофон «CABLE Output» — там будут и звуки, и ваш голос из выбранного микрофона (например, гарнитуры). «Слышать ещё и в» — наушники или колонки, чтобы слышать звуки самому.</div>` : '<div style="font-size:13px;color:var(--sub)">Спрашиваю компьютер…</div>'}</div>`;
       sheet.querySelectorAll('[data-dout]').forEach((x) => x.onclick = () => { AD.out = x.dataset.dout; AD.mon = (AD.mon || []).filter((m) => m !== AD.out); ctx.N.audioSet(JSON.stringify({ out: AD.out, mon: AD.mon })); paint(); draw(); });
+      sheet.querySelectorAll('[data-dinp]').forEach((x) => x.onclick = () => { AD.inp = x.dataset.dinp === '-' ? null : x.dataset.dinp; ctx.N.audioSet(JSON.stringify({ inp: x.dataset.dinp })); paint(); draw(); });
       sheet.querySelectorAll('[data-dmon]').forEach((x) => x.onclick = () => { const n = x.dataset.dmon; AD.mon = (AD.mon || []).includes(n) ? AD.mon.filter((m) => m !== n) : [...(AD.mon || []), n]; ctx.N.audioSet(JSON.stringify({ mon: AD.mon })); paint(); draw(); });
     };
     devSheet.paint = paint;
@@ -125,6 +129,8 @@ const Soundpad = (() => {
 
   // ---------- отрисовка ----------
   function color(p, i, cols) { return p.color || (P.colors === 'rows' ? PAL[Math.floor(i / cols) % 8] : P.colors === 'one' ? '#6FA8FF' : PAL[(i * 5 + 3) % 8]); }
+  // переключатель в боковой панели
+  const tg = (k, n, on) => `<button data-p-tg="${k}" style="display:flex;align-items:center;gap:8px;width:100%;font-size:12px;font-weight:600;color:${on ? 'var(--text)' : 'var(--sub)'};text-align:left"><span style="flex:1">${n}</span><span style="flex:none;width:38px;height:22px;border-radius:11px;background:${on ? 'var(--acc)' : 'var(--track)'};position:relative;transition:background .3s"><i style="position:absolute;top:2px;left:${on ? 18 : 2}px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .3s"></i></span></button>`;
   function draw() {
     if (!root) return;
     const [cols, rows] = GRIDS[P.grid], n = cols * rows, b = bank();
@@ -132,12 +138,14 @@ const Soundpad = (() => {
     root.innerHTML = `<div style="display:flex;gap:12px;height:100%;padding:calc(env(safe-area-inset-top,0px) + 12px) 12px 12px">
      <aside style="width:220px;flex:none;display:flex;flex-direction:column;gap:10px">
       <div style="display:flex;align-items:center;gap:10px"><button data-p="close" aria-label="Назад" style="width:40px;height:40px;border-radius:20px;background:var(--card)">${ctx.svg('M15 5l-7 7 7 7', 18, 2)}</button><b style="font-size:21px">Саундпад</b></div>
-      <div class="card" style="flex:1;padding:14px;display:flex;flex-direction:column;gap:8px">
+      <div class="card" style="flex:1;min-height:0;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:9px">
        <label style="font-size:12px;color:var(--sub)">Громкость звуков ${P.vol}%<input type="range" min="0" max="100" value="${P.vol}" data-p-vol style="width:100%;accent-color:var(--acc)"></label>
-       <span style="font-size:12px;color:var(--sub)">Где играть</span>
-       <div style="display:flex;gap:4px">${[['phone', 'Телефон'], ['pc', 'ПК'], ['both', 'Оба']].map(([v, n]) => `<button data-p-out="${v}" style="flex:1;height:34px;border-radius:12px;font-size:12px;font-weight:600;background:${P.out === v ? 'var(--accSoft)' : 'var(--chip)'};color:${P.out === v ? 'var(--text)' : 'var(--sub)'};box-shadow:${P.out === v ? 'inset 0 0 0 1.5px var(--acc)' : 'none'}">${n}</button>`).join('')}</div>
-       ${P.out !== 'phone' && pcOn() ? `<button data-p="dev" style="display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:8px 10px;border-radius:12px;background:var(--chip)"><span style="font-size:11px;color:var(--sub)">Устройство на ПК</span><b style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ctx.esc(devName(AD.out))}${AD.mon && AD.mon.length ? ' + ещё ' + AD.mon.length : ''}</b></button>` : ''}
-       <div style="font-size:12px;color:var(--sub);line-height:1.45;margin-top:auto">${P.out === 'phone' ? 'Звуки играют только на телефоне.' : !pcOn() ? 'Компьютер не на связи — звуки играют на телефоне.' : AD.out && AD.out === AD.cable ? 'Звуки идут в микрофон компьютера — в Discord или игре выберите «CABLE Output».' : 'Звуки идут в выбранное устройство компьютера.'}</div>
+       ${tg('phone', 'Слышно на телефоне', P.out !== 'pc')}
+       ${tg('pc', 'Играть на компьютере', P.out !== 'phone')}
+       ${P.out !== 'phone' && pcOn() ? `<button data-p="dev" style="display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:8px 10px;border-radius:12px;background:var(--chip)"><span style="font-size:11px;color:var(--sub)">Куда на ПК</span><b style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ctx.esc(devName(AD.out))}${AD.mon && AD.mon.length ? ' + ещё ' + AD.mon.length : ''}</b></button>
+       ${AD.out && AD.out === AD.cable ? `<button data-p="mute" style="display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border-radius:12px;background:${AD.mute ? 'rgba(255,90,95,.2)' : 'var(--chip)'};color:${AD.mute ? 'var(--red)' : 'var(--text)'};font-size:12px;font-weight:600">${ctx.svg(AD.mute ? 'M3 3l18 18M9 9v3a3 3 0 0 0 5 2.2M15 9.3V5a3 3 0 0 0-5.7-1.3M19 11a7 7 0 0 1-1.1 3.7M5 11a7 7 0 0 0 11.4 5.4M12 18v3' : 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 11a7 7 0 0 1-14 0M12 18v3', 18)}<span style="flex:1;text-align:left">${AD.mute ? 'Микрофон выключен' : 'Микрофон включён'}<span style="display:block;font-size:10px;font-weight:400;color:var(--sub)">${AD.inp != null ? 'для других в Discord и играх' : 'голос не подмешан — выберите в «Куда на ПК»'}</span></span></button>
+       <label style="font-size:12px;color:var(--sub)">Громкость голоса для других ${AD.gain ?? 100}%<input type="range" min="0" max="200" step="5" value="${AD.gain ?? 100}" data-p-gain style="width:100%;accent-color:var(--acc)"></label>` : ''}` : ''}
+       <div style="font-size:12px;color:var(--sub);line-height:1.45;margin-top:auto">${P.out === 'phone' ? 'Звуки играют только на телефоне.' : !pcOn() ? 'Компьютер не на связи — звуки играют на телефоне.' : AD.out && AD.out === AD.cable ? 'Звуки идут в микрофон ПК — в Discord или игре выберите «CABLE Output».' : 'Звуки идут в выбранное устройство компьютера.'}</div>
       </div>
       <div class="card" style="padding:8px 8px 8px 14px;display:flex;align-items:center;gap:8px"><span style="flex:1;min-width:0"><span style="display:block;font-size:11px;color:var(--sub)">${names.length ? 'Сейчас играет' : 'Ничего не играет'}</span><b style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${names.length ? ctx.esc(names.join(', ')) : 'Нажмите на кнопку'}</b></span>
        <button data-p="stop" aria-label="Остановить всё" style="width:40px;height:40px;border-radius:20px;background:${names.length ? 'var(--red)' : 'var(--chip)'};color:#111">■</button></div>
@@ -245,17 +253,38 @@ const Soundpad = (() => {
     paint(); sheet.classList.add('on'); document.getElementById('scrim').classList.add('on');
   }
 
-  function onDown(e) {
-    const t = e.target.closest('[data-pad]'); if (!t) return;
-    const i = +t.dataset.pad, p = bank().pads[i], key = P.bank + ':' + i;
-    if (edit || !p || !p.name) return padSheet(i);
+  // Каждый палец помнит, над какой кнопкой он сейчас: проведёшь по кнопкам — сыграет каждая, над которой прошёл палец.
+  const fingers = new Map();
+  function hit(i) {
+    const p = bank().pads[i], key = P.bank + ':' + i;
+    if (!p || !p.name) return;
     if (playing[key] && p.mode === 'loop') { stop(key); return draw(); }
     ctx.vib(10); play(i, p);
   }
-  function onUp(e) {
+  function release(i) {
+    const p = bank().pads[i];
+    if (p && p.mode === 'hold') { stop(P.bank + ':' + i); draw(); }
+  }
+  function padAt(x, y) { const el = document.elementFromPoint(x, y), t = el && el.closest('[data-pad]'); return t && root.contains(t) ? +t.dataset.pad : null; }
+  function onDown(e) {
     const t = e.target.closest('[data-pad]'); if (!t) return;
     const i = +t.dataset.pad, p = bank().pads[i];
-    if (p && p.mode === 'hold') { stop(P.bank + ':' + i); draw(); }
+    if (edit || !p || !p.name) return padSheet(i);
+    if (t.hasPointerCapture && t.hasPointerCapture(e.pointerId)) t.releasePointerCapture(e.pointerId);
+    fingers.set(e.pointerId, i); hit(i);
+  }
+  function onMove(e) {
+    if (!fingers.has(e.pointerId) || edit) return;
+    const was = fingers.get(e.pointerId), now = padAt(e.clientX, e.clientY);
+    if (now === was) return;
+    if (was != null) release(was);
+    fingers.set(e.pointerId, now);
+    if (now != null) hit(now);
+  }
+  function onUp(e) {
+    if (!fingers.has(e.pointerId)) return;
+    const i = fingers.get(e.pointerId); fingers.delete(e.pointerId);
+    if (i != null) release(i);
   }
 
   return {
@@ -267,17 +296,24 @@ const Soundpad = (() => {
       root.style.cssText = 'position:fixed;inset:0;z-index:85;background:var(--bg);color:var(--text);animation:in .35s both';
       document.body.appendChild(root); draw();
       if (pcOn()) { ctx.N.padHas(); ctx.N.audioDevs && ctx.N.audioDevs(); }
-      root.addEventListener('pointerdown', onDown); root.addEventListener('pointerup', onUp); root.addEventListener('pointerleave', onUp);
-      root.addEventListener('input', (e) => { if (e.target.matches('[data-p-vol]')) { P.vol = +e.target.value; save(); } });
-      root.addEventListener('change', (e) => { if (e.target.matches('[data-p-vol]')) draw(); });
+      root.addEventListener('pointerdown', onDown); root.addEventListener('pointermove', onMove);
+      root.addEventListener('pointerup', onUp); root.addEventListener('pointercancel', onUp);
+      root.addEventListener('input', (e) => { if (e.target.matches('[data-p-vol]')) { P.vol = +e.target.value; save(); } if (e.target.matches('[data-p-gain]')) { AD.gain = +e.target.value; e.target.parentNode.firstChild.textContent = 'Громкость голоса для других ' + AD.gain + '%'; } });
+      root.addEventListener('change', (e) => { if (e.target.matches('[data-p-vol]')) draw(); if (e.target.matches('[data-p-gain]')) { ctx.N.audioSet(JSON.stringify({ gain: AD.gain })); draw(); } });
       root.addEventListener('click', (e) => {
-        const t = e.target.closest('[data-p],[data-p-bank],[data-p-out]'); if (!t) return;
+        const t = e.target.closest('[data-p],[data-p-bank],[data-p-out],[data-p-tg]'); if (!t) return;
         if (t.dataset.pOut) { P.out = t.dataset.pOut; save(); return draw(); }
+        if (t.dataset.pTg) {   // телефон / ПК: хотя бы одно остаётся включённым
+          const ph = P.out !== 'pc', pc = P.out !== 'phone', nph = t.dataset.pTg === 'phone' ? !ph : ph, npc = t.dataset.pTg === 'pc' ? !pc : pc;
+          P.out = nph && npc ? 'both' : nph ? 'phone' : npc ? 'pc' : (t.dataset.pTg === 'phone' ? 'pc' : 'phone');
+          if (!nph && !npc) ctx.island('Звук должен где-то играть'); ctx.vib(6); save(); return draw();
+        }
         if (t.dataset.pBank != null) { stopAll(); P.bank = +t.dataset.pBank; save(); return draw(); }
         const a = t.dataset.p;
         if (a === 'close') Soundpad.close();
         else if (a === 'stop') stopAll();
         else if (a === 'dev') devSheet();
+        else if (a === 'mute') { AD.mute = !AD.mute; ctx.vib(12); ctx.N.audioSet(JSON.stringify({ mute: AD.mute })); draw(); }
         else if (a === 'edit') { edit = !edit; draw(); }
         else if (a === 'cfg') cfgSheet();
         else if (a === 'addBank') { P.banks.push({ name: 'Набор ' + (P.banks.length + 1), pads: [] }); P.bank = P.banks.length - 1; save(); draw(); }

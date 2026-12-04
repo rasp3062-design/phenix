@@ -14,10 +14,18 @@ const PORT = +process.env.PORT || 8080;
 const TOKEN = process.env.TOKEN || '';
 const LIMITS = {
   maxClients: +process.env.MAX_CLIENTS || 5000,         // всего подключений на сервер
-  perIp: +process.env.MAX_PER_IP || 20,                   // подключений с одного адреса
+  perIp: +process.env.MAX_PER_IP || 300,                  // подключений с одного адреса (у мобильных операторов один адрес на тысячи абонентов)
   maxFrame: 1 << 20,                                       // 1 МБ на сообщение
   bytesPerSec: +process.env.ROOM_BYTES_PER_SEC || 2_000_000, // 2 МБ/с на комнату (видео через интернет ограничено)
+  maxQueue: 4 << 20,                                         // 4 МБ очереди к одному получателю
 };
+function waitDrain(ws, peer) {
+  const t = setInterval(() => {
+    if (peer.readyState !== 1 || ws.readyState !== 1 || peer.bufferedAmount < LIMITS.maxQueue / 4) {
+      clearInterval(t); ws.paused = false; if (ws.readyState === 1) ws._socket.resume();
+    }
+  }, 50);
+}
 
 const rooms = new Map();   // id → { pc: ws|null, phone: ws|null, bytes, windowStart }
 const perIp = new Map();
@@ -79,7 +87,10 @@ function join(ws, id, role, ip) {
     r.bytes += data.length;
     if (r.bytes > LIMITS.bytesPerSec) return;              // превышение — кадр отбрасывается
     const peer = r[other];
-    if (peer && peer.readyState === 1) peer.send(data, { binary: true });
+    if (!peer || peer.readyState !== 1) return;
+    peer.send(data, { binary: true });
+    // медленный получатель (слабый мобильный интернет): не копим очередь в памяти сервера — притормаживаем отправителя
+    if (peer.bufferedAmount > LIMITS.maxQueue && !ws.paused) { ws.paused = true; ws._socket.pause(); waitDrain(ws, peer); }
   });
   ws.on('close', () => {
     clients--; const n = (perIp.get(ip) || 1) - 1; n ? perIp.set(ip, n) : perIp.delete(ip);

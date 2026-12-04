@@ -27,13 +27,13 @@ import org.json.JSONObject
 object SysIsland {
     private const val CH = "phenix_island"
     private const val ID = 21
-    private const val GREEN = 0xFF2BD96B.toInt()
+    private val GREEN get() = ctx?.let { IslandCfg.color(it) } ?: 0xFF2BD96B.toInt()
     private val main = Handler(Looper.getMainLooper())
     private var ctx: Context? = null
     var enabled = false; private set
 
     private var online = SyncService.isOnline(); private var pc = "Компьютер"
-    private var stats = ""; private var cpu = ""; private var lastStats = 0L
+    private var stats = ""; private var cpu = ""; private var lastStats = 0L; private var last = JSONObject()
     private var cam = false; private var mic = false; private var mirror = false
     private var ev = false; private var evIcon = ""; private var evTitle = ""; private var evText = ""; private var evProg = -1
     private val evEnd = Runnable { ev = false; evProg = -1; post(false) }
@@ -82,11 +82,13 @@ object SysIsland {
         if (on) { online = SyncService.isOnline(); post(false) } else { main.removeCallbacks(evEnd); cancel() }
     }
 
+    fun reconfigure() { if (enabled) post(false) }
+
     fun online(on: Boolean, name: String?) { val ch = on != online; online = on; if (name != null) pc = name; if (ch) post(false) }
 
     fun stats(m: JSONObject) {
         fun v(k: String) = m.optDouble(k, -1.0).let { if (it < 0) null else it.toInt() }
-        cpu = v("cpu")?.let { "$it%" } ?: ""
+        cpu = v("cpu")?.let { "$it%" } ?: ""; last = m
         stats = listOfNotNull(v("cpu")?.let { "CPU $it%" }, v("ram")?.let { "RAM $it%" }, v("temp")?.let { "$it°C" }).joinToString(" · ")
         val now = System.currentTimeMillis()
         if (!ev && now - lastStats > 6000) { lastStats = now; post(false) }
@@ -129,9 +131,10 @@ object SysIsland {
             right = if (evProg >= 0) "$evProg%" else GLYPH[evIcon] ?: "•"
             leftBmp = glyph(GLYPH[evIcon] ?: "•", if (evIcon == "off" || evIcon == "power") 0xFFFF5A5F.toInt() else if (evIcon == "ring") 0xFFFF9F0A.toInt() else GREEN)
         } else {
-            title = "$pc на связи"
+            val pcN = IslandCfg.name(c, pc)
+            title = "$pcN на связи"
             content = listOf(stats, if (liveTxt.isEmpty()) "" else "Телефон: $liveTxt").filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "Phenix подключён" }
-            leftTitle = pc; right = cpu.ifEmpty { "●" }; leftBmp = appIcon(c)
+            leftTitle = pcN; right = IslandCfg.compact(c, online, last).ifEmpty { "●" }; leftBmp = appIcon(c)
         }
         val leftPic = "miui.focus.pic_left"
         val pics = Bundle().apply {
@@ -157,18 +160,22 @@ object SysIsland {
         }
         if (ev && evIcon == "ring") act("found", "Нашёл", android.R.drawable.ic_lock_silent_mode, IslandAction.pi(c, "ring", 31))
         else if (!ev && online) {
-            act("lock", "Блок ПК", android.R.drawable.ic_lock_lock, IslandAction.pi(c, "lock", 32))
-            act("sleep", "Сон ПК", android.R.drawable.ic_lock_idle_low_battery, IslandAction.pi(c, "sleep", 33))
-            act("screen", "Экран ПК", android.R.drawable.ic_menu_view, PendingIntent.getActivity(c, 34,
-                Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("open", "pcscreen"),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            // системный остров показывает до 3 кнопок — первые три из «Изменить остров»
+            for ((i, k) in IslandCfg.buttons(c).take(3).withIndex()) {
+                val icon = when (k) { "lock" -> android.R.drawable.ic_lock_lock; "sleep" -> android.R.drawable.ic_lock_idle_low_battery; "play" -> android.R.drawable.ic_media_pause
+                    "next" -> android.R.drawable.ic_media_next; "mute" -> android.R.drawable.ic_lock_silent_mode; else -> android.R.drawable.ic_menu_view }
+                val pi = if (k in setOf("screen", "open", "pad")) PendingIntent.getActivity(c, 34 + i,
+                    Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).apply { if (k != "open") putExtra("open", if (k == "screen") "pcscreen" else k) },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) else IslandAction.pi(c, k, 32 + i)
+                act(k, IslandCfg.ALL[k]!!, icon, pi)
+            }
         }
 
         // ---- фокус-уведомление HyperOS, протокол 3 ----
         val left = JSONObject().put("type", 1).put("picInfo", JSONObject().put("type", 1).put("pic", leftPic))
             .put("textInfo", JSONObject().put("title", cut(leftTitle, 18)))
         val rightJ = JSONObject().put("type", 2).put("textInfo", JSONObject().put("title", right).put("narrowFont", true).put("showHighlightColor", true))
-        val island = JSONObject().put("islandProperty", 1).put("islandPriority", 2).put("highlightColor", "#2BD96B")
+        val island = JSONObject().put("islandProperty", 1).put("islandPriority", 2).put("highlightColor", IslandCfg.hex(c))
             .put("bigIslandArea", JSONObject().put("imageTextInfoLeft", left).put("imageTextInfoRight", rightJ))
             .put("smallIslandArea", JSONObject().put("picInfo", JSONObject().put("type", 1).put("pic", leftPic)))
         if (ev) island.put("islandTimeout", 6)
@@ -177,7 +184,7 @@ object SysIsland {
             .put("enableFloat", floatUp).put("islandFirstFloat", floatUp).put("isShowNotification", true).put("timeout", 720)
             .put("param_island", island)
             .put("baseInfo", JSONObject().put("type", 1).put("title", title).put("content", content.ifEmpty { " " }).put("colorTitle", "#FFFFFF"))
-        if (evProg >= 0) p.put("progressInfo", JSONObject().put("progress", evProg).put("colorProgress", "#2BD96B").put("colorProgressEnd", "#2BD96B"))
+        if (evProg >= 0) p.put("progressInfo", JSONObject().put("progress", evProg).put("colorProgress", IslandCfg.hex(c)).put("colorProgressEnd", IslandCfg.hex(c)))
         if (refs.length() > 0) p.put("actions", refs)
 
         b.addExtras(Bundle().apply {
@@ -213,7 +220,7 @@ object SysIsland {
 class IslandAction : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         when (i.getStringExtra("a")) {
-            "lock", "sleep" -> SyncService.command(i.getStringExtra("a")!!)   // шаги команды остров покажет сам (Island.cmd)
+            "lock", "sleep", "play", "next", "mute" -> IslandCfg.run(c, i.getStringExtra("a")!!)   // шаги команды остров покажет сам (Island.cmd)
             "ring" -> Phone.stopRing(c)
         }
     }

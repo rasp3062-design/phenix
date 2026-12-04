@@ -82,9 +82,10 @@ aside .in{width:340px;height:100%;overflow:auto;padding:40px 28px 120px;display:
 #modal.on{transform:translate(-50%,-50%);opacity:1;pointer-events:auto}
 .opt{border-radius:18px;background:var(--chip);padding:14px;display:flex;align-items:center;gap:10px;text-align:left}
 .opt.sel{background:var(--accSoft);box-shadow:inset 0 0 0 1.5px var(--acc)}
-.phone{width:224px;height:470px;border-radius:40px;background:#050506;padding:9px;box-shadow:0 20px 50px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.1);flex:none}
+.phone{width:224px;height:470px;transition:width .5s cubic-bezier(.34,1.3,.64,1),height .5s cubic-bezier(.34,1.3,.64,1),border-radius .5s;border-radius:40px;background:#050506;padding:9px;box-shadow:0 20px 50px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.1);flex:none}
 .phone .scr{width:100%;height:100%;border-radius:32px;overflow:hidden;background:#121214;display:flex;align-items:center;justify-content:center;position:relative}
 .phone img{width:100%;height:100%;object-fit:contain;cursor:crosshair}
+.phone.land{width:470px;height:224px}   /* телефон лежит горизонтально — рамка тоже поворачивается */
 .btn{min-height:46px;padding:0 18px;border-radius:calc(var(--r) - 10px);background:var(--chip);font-size:14px;font-weight:600}
 .btn.pri{background:var(--acc);color:#07140C}
 .file{display:flex;align-items:center;gap:16px;padding:16px 0;border-top:1px solid var(--line);width:100%;text-align:left}
@@ -196,7 +197,7 @@ function vHome() {
 
 function vPhone() {
   return `${head('Телефон')}<div style="display:flex;gap:24px;align-items:flex-start">
-   <div style="display:flex;flex-direction:column;align-items:center;gap:12px"><div class="phone"><div class="scr" id="mirrorBox">${L.mirror ? `<img id="mirror" src="${L.mirror}" alt="Экран телефона">` : `<p class="hint" style="text-align:center;padding:0 22px">${L.mirrorOn ? 'Жду картинку с телефона…' : 'Экран телефона не показывается. Нажмите «Показать экран» — телефон спросит разрешение.'}</p>`}</div></div>
+   <div style="display:flex;flex-direction:column;align-items:center;gap:12px"><div class="phone ${L.land ? 'land' : ''}"><div class="scr" id="mirrorBox">${L.mirror ? `<img id="mirror" src="${L.mirror}" alt="Экран телефона">` : `<p class="hint" style="text-align:center;padding:0 22px">${L.mirrorOn ? 'Жду картинку с телефона…' : 'Экран телефона не показывается. Нажмите «Показать экран» — телефон спросит разрешение.'}</p>`}</div></div>
     <div style="display:flex;gap:8px">${[['back', 'Назад', I.back], ['home', 'Домой', 'M12 12m-6 0a6 6 0 1 0 12 0a6 6 0 1 0-12 0'], ['recents', 'Недавние', 'M6 6h12v12H6z']].map(([k, n, ic]) => `<button class="btn spring press" data-nav="${k}" aria-label="${n}" style="width:48px;padding:0;display:flex;align-items:center;justify-content:center">${svg(ic, 20)}</button>`).join('')}
     <button class="btn ${L.mirrorOn ? '' : 'pri'} spring press" data-act="mirror">${L.mirrorOn ? 'Скрыть экран' : 'Показать экран'}</button></div>
     <p class="hint" style="max-width:260px;text-align:center">Нажатия по экрану работают, если на телефоне включено «Управление Phenix» в специальных возможностях.</p></div>
@@ -218,7 +219,12 @@ function audioCard() {
    ${A.list.length ? `<span style="font-size:13px;font-weight:600;color:var(--sub)">Основное устройство</span>
    <div class="chips">${['', ...A.list].map((n) => chip(n, n === A.out, 'data-aout')).join('')}</div>
    <span style="font-size:13px;font-weight:600;color:var(--sub)">Слышать звуки саундпада ещё и в</span>
-   <div class="chips">${['', ...A.list].filter((n) => n !== A.out).map((n) => chip(n, A.mon.includes(n), 'data-amon')).join('')}</div>` : ''}</div>`;
+   <div class="chips">${['', ...A.list].filter((n) => n !== A.out).map((n) => chip(n, A.mon.includes(n), 'data-amon')).join('')}</div>` : ''}
+   ${A.cable && A.out === A.cable ? `<span style="font-size:13px;font-weight:600;color:var(--sub)">Ваш микрофон — голос пойдёт в «CABLE Output» вместе со звуками</span>
+   <div class="chips">${['-', '', ...(A.inputs || [])].map((n) => `<button class="chip spring press ${(A.inp == null ? '-' : A.inp) === n ? 'sel' : ''}" data-ainp="${esc(n)}" style="text-align:left">${n === '-' ? 'Не подмешивать' : n === '' ? 'Микрофон Windows по умолчанию' : esc(n)}</button>`).join('')}</div>
+   <div style="display:flex;gap:12px;align-items:center"><button class="btn spring press ${A.mute ? 'danger' : ''}" data-amute style="flex:none">${A.mute ? 'Микрофон выключен — включить' : 'Выключить микрофон для других'}</button>
+    <label style="flex:1;font-size:13px;color:var(--sub)">Громкость голоса для других <b data-again-v>${A.gain}%</b><input type="range" min="0" max="200" step="5" value="${A.gain}" data-again style="width:100%;accent-color:var(--acc)"></label></div>
+   <p class="hint" style="margin:0">В Discord или игре выберите микрофон «CABLE Output». Тогда вас слышно вместе со звуками саундпада, а выключать голос и менять его громкость можно и здесь, и в саундпаде на телефоне.</p>` : ''}</div>`;
 }
 function vFiles() {
   return `${head('Файлы')}<div style="display:flex;gap:12px"><button class="btn pri spring press" data-act="file">Отправить файл на телефон</button><button class="btn spring press" data-act="folder">Открыть папку Phenix</button></div>
@@ -241,6 +247,10 @@ function panel() {
    <p class="hint" style="margin-top:-8px">Вид можно сменить и в меню значка Phenix у часов → «Остров».</p>` : ''}
    <button class="btn spring press" data-act="pair" style="text-align:left">Подключить другой телефон (QR или код)</button>
    <p class="hint" style="margin-top:-8px">Подключённые телефоны Phenix запоминает: после обрыва связи они находят компьютер сами, без нового кода.</p>
+   <div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:13px;font-weight:600;color:var(--sub)">Связь вне дома (через интернет)</span>
+    <div style="display:flex;gap:8px"><input id="relayUrl" value="${esc((L.relay && L.relay.url) || '')}" placeholder="wss://адрес-вашего-сервера" spellcheck="false" style="flex:1;min-width:0;height:46px;border:0;outline:none;border-radius:14px;background:var(--chip);color:var(--text);padding:0 14px;font:500 14px inherit">
+     <button class="btn pri spring press" data-act="relay" style="flex:none">Сохранить</button></div>
+    <p class="hint" style="margin:0">${!L.relay || !L.relay.url ? 'Сейчас телефон видит компьютер только в одной сети Wi‑Fi. Впишите адрес сервера Phenix (папка server в проекте) — и связь будет работать из любого места, через мобильный интернет.' : L.relay.online ? 'Сервер на связи: телефон найдёт компьютер из любого места.' : 'Подключаюсь к серверу…'} Телефоны узнают адрес сами при следующем подключении дома.</p></div>
    <button class="btn spring press" data-act="forget" style="text-align:left;color:var(--red)">Забыть все телефоны</button>
    <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub);text-align:left">Сбросить оформление</button>`;
 }
@@ -302,7 +312,9 @@ function showPair(d) {
 }
 
 document.addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-nav],[data-aout],[data-amon]'); if (!t) return;
+  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-nav],[data-aout],[data-amon],[data-ainp],[data-amute]'); if (!t) return;
+  if (t.dataset.ainp != null) { L.audio = await call('audio_set', null, null, null, t.dataset.ainp) || L.audio; render(); return toast(L.audio.inp == null ? 'Голос не подмешивается' : L.audio.inp_ok ? 'Голос из микрофона идёт в «CABLE Output»' : 'Не удалось открыть этот микрофон'); }
+  if (t.dataset.amute != null) { L.audio = await call('audio_set', null, null, null, null, !L.audio.mute) || L.audio; render(); return toast(L.audio.mute ? 'Микрофон выключен для других' : 'Микрофон включён'); }
   if (t.dataset.aout != null) { L.audio = await call('audio_set', t.dataset.aout, null, null) || L.audio; render(); return toast('Звук идёт в: ' + (t.dataset.aout || 'устройство по умолчанию')); }
   if (t.dataset.amon != null) { const n = t.dataset.amon, m = L.audio.mon.includes(n) ? L.audio.mon.filter((x) => x !== n) : [...L.audio.mon, n]; L.audio = await call('audio_set', null, m, null) || L.audio; return render(); }
   if (t.dataset.go) { if (t.dataset.go === 'design') { S.panel = !S.panel; save(); dock(); panel(); } else { L.view = t.dataset.go; render(); if (L.view === 'phone') call('audio').then((d) => { if (d) { L.audio = d; if (L.view === 'phone') render(); } }); } return; }
@@ -315,6 +327,7 @@ document.addEventListener('click', async (e) => {
   if (a === 'pickbig') picker('big');
   else if (a === 'pair') showPair(await call('pair'));
   else if (a === 'pairclose') closeModal();
+  else if (a === 'relay') { const r = await call('relay_set', $('#relayUrl').value); if (r && r.err) return toast(r.err); L.relay = r; render(); toast(r && r.url ? 'Адрес сервера сохранён' : 'Только домашняя сеть'); setTimeout(async () => { L.relay = await call('relay_get') || L.relay; render(); }, 4000); }
   else if (a === 'forget') { if (confirm('Забыть все подключённые телефоны? Подключить их снова можно будет по QR или коду.')) showPair(await call('forget_phones')); }
   else if (a === 'isl') { L.island = t.dataset.v; call('island_mode', L.island); panel(); toast({ phenix: 'Остров Phenix включён', windows: 'События — в уведомлениях Windows', both: 'Остров и уведомления Windows', off: 'Остров выключен' }[L.island]); }
   else if (a === 'istyle') { L.istyle = t.dataset.v; panel(); const v = await call('island_style', L.istyle); if (v) L.istyle = v; toast({ float: 'Остров — капсулой под краем экрана', notch: 'Остров — вырезом у верхнего края', clock: 'Остров — у часов на панели задач' }[L.istyle]); }
@@ -367,7 +380,16 @@ window.phenix = {
   }
 };
 applyTheme(); render();
-window.addEventListener('pywebviewready', async () => { call('ready'); call('audio').then((d) => { if (d) L.audio = d; }); const v = await call('island_mode'); if (v) L.island = v; const st = await call('island_style'); if (st) L.istyle = st; panel(); });
+// по размеру кадра видно, как держат телефон: шире, чем выше — рамка поворачивается горизонтально
+document.addEventListener('load', (e) => {
+  const im = e.target; if (im.id !== 'mirror' || !im.naturalWidth) return;
+  const land = im.naturalWidth > im.naturalHeight * 1.05;
+  if (land !== !!L.land) { L.land = land; const ph = im.closest('.phone'); if (ph) ph.classList.toggle('land', land); }
+}, true);
+// громкость голоса для других: подпись сразу, сохранение — когда отпустили ползунок
+document.addEventListener('input', (e) => { if (e.target.matches('[data-again]')) { const v = $('[data-again-v]'); if (v) v.textContent = e.target.value + '%'; } });
+document.addEventListener('change', async (e) => { if (e.target.matches('[data-again]')) { L.audio = await call('audio_set', null, null, +e.target.value) || L.audio; } });
+window.addEventListener('pywebviewready', async () => { call('ready'); call('audio').then((d) => { if (d) L.audio = d; }); const v = await call('island_mode'); if (v) L.island = v; L.relay = await call('relay_get'); const st = await call('island_style'); if (st) L.istyle = st; panel(); });
 </script>
 </body>
 </html>

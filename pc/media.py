@@ -43,6 +43,34 @@ class Out:
         except Exception: pass
 
 
+class Inp:
+    """Ваш настоящий микрофон (гарнитура, наушники с микрофоном): его голос подмешивается в виртуальный микрофон вместе со звуками."""
+
+    def __init__(self, mixer, candidates):
+        self.m, self.stream, err = mixer, None, None
+        for dev, api in candidates:
+            extra = sd.WasapiSettings(auto_convert=True) if api == "Windows WASAPI" else None
+            for ch in (1, 2):
+                try:
+                    st = sd.InputStream(device=dev, samplerate=RATE, channels=ch, dtype="float32", blocksize=480, callback=self._cb, extra_settings=extra)
+                    st.start(); self.stream, self.dev = st, dev; return
+                except Exception as e:
+                    err = e
+                    try: st.close()
+                    except Exception: pass
+        raise OSError(f"микрофон недоступен: {err}")
+
+    def _cb(self, indata, frames, t, status):
+        a = indata.mean(axis=1) if indata.shape[1] > 1 else indata[:, 0]
+        with self.m.lock:
+            self.m.voice = np.concatenate((self.m.voice, a.astype(np.float32)))[-RATE // 5:]   # не больше 0,2 с задержки
+            self.m.level = max(self.m.level * 0.9, float(np.abs(a).max()))
+
+    def close(self):
+        try: self.stream.stop(); self.stream.close()
+        except Exception: pass
+
+
 class Mixer:
     """Голос с телефона и звуки саундпада → выбранное устройство (виртуальный микрофон VB-CABLE, наушники, колонки…)
     и, по желанию, ещё в несколько устройств, чтобы слышать звуки самому."""
@@ -53,8 +81,13 @@ class Mixer:
         self.cache = {}                 # id → samples
         self.main = None                # Out основного устройства
         self.extra = {}                 # имя → Out «слышать также в»
-        try: self.cfg = {"out": None, "mon": [], "gain": 100} | json.loads(CFG.read_text(encoding="utf-8"))
-        except Exception: self.cfg = {"out": None, "mon": [], "gain": 100}   # out None — сам ищет VB-CABLE
+        self.inp = None                 # Inp вашего микрофона
+        self.voice = np.zeros(0, dtype=np.float32) if np is not None else None
+        self.level = 0.0
+        # inp — ваш микрофон для подмешивания (None — не подмешивать, "" — микрофон Windows по умолчанию); mute — другие вас не слышат
+        base = {"out": None, "mon": [], "gain": 100, "inp": None, "mute": False}
+        try: self.cfg = base | json.loads(CFG.read_text(encoding="utf-8"))
+        except Exception: self.cfg = base   # out None — сам ищет VB-CABLE
 
     # ---------- устройства ----------
     APIS = ("Windows WASAPI", "Windows DirectSound", "MME")   # WASAPI — полные имена и несколько потоков сразу
@@ -65,18 +98,19 @@ class Mixer:
             if want in apis: return apis.index(want)
         return sd.default.hostapi
 
-    def _candidates(self, name):
+    def _candidates(self, name, inp=False):
         """Индексы устройства с этим именем в разных звуковых системах (в MME имя обрезано до 31 знака)."""
         apis = [a["name"] for a in sd.query_hostapis()]; devs = sd.query_devices(); res = []
+        key = "max_input_channels" if inp else "max_output_channels"
         for want in self.APIS:
             if want not in apis: continue
             api = apis.index(want)
             if name == "":
-                i = sd.query_hostapis(api)["default_output_device"]
+                i = sd.query_hostapis(api)["default_input_device" if inp else "default_output_device"]
                 if i >= 0: res.append((i, want))
                 continue
             for i, d in enumerate(devs):
-                if d["hostapi"] == api and d["max_output_channels"] > 0 and (d["name"] == name or (want == "MME" and len(d["name"]) >= 20 and name.startswith(d["name"]))):
+                if d["hostapi"] == api and d[key] > 0 and (d["name"] == name or (want == "MME" and len(d["name"]) >= 20 and name.startswith(d["name"]))):
                     res.append((i, want)); break
         return res
 
@@ -86,6 +120,14 @@ class Mixer:
             n = d["name"]
             if any(x in n for x in ("Primary Sound", "Первичный звуковой", "Sound Mapper", "Переназначение звуковых")): continue   # это «по умолчанию»
             if d["hostapi"] == api and d["max_output_channels"] > 0 and n not in seen: seen[n] = i
+        return seen
+
+    def _inputs(self):
+        api = self._api(); seen = {}
+        for i, d in enumerate(sd.query_devices()):
+            n = d["name"]
+            if any(x in n for x in ("Primary Sound", "Первичный звуковой", "Sound Mapper", "Переназначение звуковых", "CABLE Output", "Stereo Mix", "Стерео микшер")): continue
+            if d["hostapi"] == api and d["max_input_channels"] > 0 and n not in seen: seen[n] = i
         return seen
 
     def find_cable(self):
@@ -99,17 +141,37 @@ class Mixer:
         except Exception as e: return {"list": [], "out": None, "mon": [], "err": str(e)}
         cable = next((n for n in outs if "CABLE Input" in n), None)
         cur = self.cfg["out"] if self.cfg["out"] is not None else cable
-        return {"list": outs, "out": cur, "mon": [m for m in self.cfg["mon"] if m == "" or m in outs], "cable": cable, "gain": self.cfg["gain"]}
+        try: ins = list(self._inputs())
+        except Exception: ins = []
+        return {"list": outs, "out": cur, "mon": [m for m in self.cfg["mon"] if m == "" or m in outs], "cable": cable, "gain": self.cfg["gain"],
+                "inputs": ins, "inp": self.cfg["inp"], "mute": bool(self.cfg["mute"]), "inp_ok": self.inp is not None}
 
-    def configure(self, out=None, mon=None, gain=None):
-        """out — главное устройство (туда идёт и голос с телефона), mon — где ещё слышать звуки саундпада."""
+    def configure(self, out=None, mon=None, gain=None, inp=None, mute=None):
+        """out — главное устройство (туда идёт голос и звуки), mon — где ещё слышать звуки саундпада,
+        inp — ваш микрофон, который подмешивается к звукам ("-" — не подмешивать), mute — выключить голос для других, gain — его громкость."""
+        before = (self.cfg["out"], list(self.cfg["mon"]), self.cfg["inp"])
         if out is not None: self.cfg["out"] = str(out)
         if mon is not None: self.cfg["mon"] = [str(m) for m in mon if str(m) != self.cfg.get("out")][:4]
         if gain is not None: self.cfg["gain"] = max(0, min(200, int(gain)))
-        try: CFG.write_text(json.dumps(self.cfg, ensure_ascii=False), encoding="utf-8")
+        if inp is not None: self.cfg["inp"] = None if inp == "-" else str(inp)
+        if mute is not None: self.cfg["mute"] = bool(mute)
+        try: CFG.parent.mkdir(parents=True, exist_ok=True); CFG.write_text(json.dumps(self.cfg, ensure_ascii=False), encoding="utf-8")
         except OSError: pass
-        self.close()                    # потоки откроются заново уже в новые устройства
+        if before != (self.cfg["out"], list(self.cfg["mon"]), self.cfg["inp"]):
+            self.close()                # потоки откроются заново уже в новые устройства
+            self.start()
         return self.devices()
+
+    def start(self):
+        """Если выбран ваш микрофон — сразу открыть его и виртуальный микрофон: голос идёт всегда, а не только когда играет звук."""
+        if self.cfg.get("inp") is None or not sd: return
+        if self.ensure() and not self.inp:
+            try: self.inp = Inp(self, self._candidates(self.cfg["inp"], inp=True))
+            except Exception: self.inp = None
+
+    def set_mute(self, on=None):
+        """Выключить/включить голос для других (on=None — переключить). Возвращает новое состояние."""
+        self.configure(mute=(not self.cfg["mute"]) if on is None else bool(on)); return self.cfg["mute"]
 
     @property
     def monitor(self): return bool(self.cfg["mon"])
@@ -136,10 +198,15 @@ class Mixer:
     # ---------- смешивание ----------
     def _mix(self, o, n):
         out = np.zeros(n, dtype=np.float32)
+        g = 0.0 if self.cfg["mute"] else self.cfg["gain"] / 100
         with self.lock:
+            if o.mic and len(self.voice):     # ваш микрофон (гарнитура)
+                take = min(len(self.voice), n)
+                if g: out[:take] += self.voice[:take] * g
+                self.voice = self.voice[take:]
             if o.mic and self.mic:
                 take = min(len(self.mic), n * 2)
-                out[:take // 2] += np.frombuffer(bytes(self.mic[:take]), dtype=np.int16).astype(np.float32) / 32768 * (self.cfg["gain"] / 100)
+                if g: out[:take // 2] += np.frombuffer(bytes(self.mic[:take]), dtype=np.int16).astype(np.float32) / 32768 * g
                 del self.mic[:take]
                 if len(self.mic) > RATE * 2: del self.mic[:len(self.mic) - RATE]   # не копим задержку больше ~0,5 с
             for pid in list(o.pads):
@@ -185,7 +252,7 @@ class Mixer:
                 else: o.pads.clear()
 
     def close(self):
-        outs = [self.main, *self.extra.values()]; self.main = None; self.extra = {}
+        outs = [self.main, *self.extra.values(), self.inp]; self.main = None; self.extra = {}; self.inp = None
         for o in outs:
             if o: o.close()
 

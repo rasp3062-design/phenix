@@ -356,6 +356,8 @@ class MainActivity : AppCompatActivity() {
             }.start()
         }
         @JavascriptInterface fun islandState() = this@MainActivity.islandState()
+        @JavascriptInterface fun islandCfg(): String = IslandCfg.json(this@MainActivity).toString()
+        @JavascriptInterface fun islandCfgSet(json: String) { IslandCfg.save(this@MainActivity, json); Island.reconfigure(this@MainActivity) }
         @JavascriptInterface fun notifFix() = runOnUiThread { fixNotifications() }
         @JavascriptInterface fun immersive(on: Boolean) = runOnUiThread { fullScreen(on) }
         @JavascriptInterface fun online(): Boolean = SyncService.isOnline()

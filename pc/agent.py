@@ -8,7 +8,7 @@
 Реле видит только шифротекст. Локально и через реле действует один и тот же протокол."""
 import asyncio, base64, hashlib, hmac, json, os, platform, secrets, socket, struct, subprocess, sys, time
 from pathlib import Path
-import ctypes, logging, random, shutil
+import ctypes, logging, random, shutil, threading
 if sys.stdout is None: sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # .exe без консоли
 for _s in (sys.stdout, sys.stderr):  # вывод в файл или канал идёт в кодировке Windows (cp1251), где нет символов QR «█»
     try: _s.reconfigure(encoding="utf-8", errors="replace")
@@ -114,6 +114,7 @@ class Power:
 POWER = Power()
 CAM = PhenixCamera()
 MIX = Mixer()
+threading.Thread(target=MIX.start, daemon=True).start()   # ваш микрофон → виртуальный микрофон, если выбран
 SCREEN = Screen()
 PADS = D / "pads"; PADS.mkdir(exist_ok=True)
 
@@ -163,10 +164,26 @@ class App:
     def send_clip(self): self.send_json({"t": "clip", "text": paste()[:20000]})
     def pair_qr(self): return pair(show=False)
     def audio(self): return MIX.devices()
-    def audio_set(self, out=None, mon=None, gain=None):
-        d = MIX.configure(out, mon, gain)
+    def audio_set(self, out=None, mon=None, gain=None, inp=None, mute=None):
+        d = MIX.configure(out, mon, gain, inp, mute)
         self.send_json({"t": "audio_devs", **d})   # телефон тоже видит новый выбор
         return d
+    def relay_get(self): return {"url": RELAY, "online": RELAY_UP[0]}
+    def relay_set(self, url):
+        """Адрес сервера для связи вне дома (wss://…). Пустой — только домашняя сеть. Телефоны узнают адрес сами при следующей связи."""
+        global RELAY
+        url = str(url or "").strip().rstrip("/")
+        if url and not url.startswith(("wss://", "ws://")): return {"err": "Адрес должен начинаться с wss://"}
+        cfg = _cfg(); cfg["relay"] = url
+        (D / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+        RELAY = url; RELAY_UP[0] = False
+        if self.loop:
+            def kick():
+                global RELAY_TASK
+                if RELAY_TASK: RELAY_TASK.cancel()
+                RELAY_TASK = asyncio.ensure_future(relay()) if RELAY else None
+            self.loop.call_soon_threadsafe(kick)
+        return self.relay_get()
     def forget_phones(self):
         """Забыть все телефоны: подключиться снова можно будет только по новому QR или коду."""
         ST["peers"], ST["peer"] = [], None; save(ST)
@@ -327,7 +344,7 @@ async def serve(sess):
 
 async def _serve(sess):
     last = {"clip": paste()}
-    await sess.send(b"J", J({"t": "hello", "host": platform.node(), "boot": psutil.boot_time()}))
+    await sess.send(b"J", J({"t": "hello", "host": platform.node(), "boot": psutil.boot_time(), "relay": RELAY, "rt": RTOKEN}))   # адрес сервера для связи вне дома
     p = ST.get("pending")
     if p and psutil.boot_time() > p["boot"] + 1:  # мы уже после перезагрузки: сообщаем, что команда выполнена
         await sess.send(b"J", J({"t": "ack", "id": p["id"], "a": p["a"], "stage": "done"}))
@@ -418,7 +435,8 @@ async def _serve(sess):
                 if t == "audio_devs":   # куда на ПК идут звуки саундпада и голос
                     await sess.send(b"J", J({"t": "audio_devs", **await asyncio.to_thread(MIX.devices)})); continue
                 if t == "audio_set":
-                    d = await asyncio.to_thread(MIX.configure, m.get("out"), m.get("mon"), m.get("gain"))
+                    d = await asyncio.to_thread(MIX.configure, m.get("out"), m.get("mon"), m.get("gain"), m.get("inp"), m.get("mute"))
+                    if m.get("mute") is not None: APP.act("mic", "Микрофон выключен" if d.get("mute") else "Микрофон включён", "Для других в Discord и играх", 2200)
                     await sess.send(b"J", J({"t": "audio_devs", **d})); APP.push("audio", d); continue
                 if t == "pad_has":   # какие звуки саундпада уже есть на ПК
                     await sess.send(b"J", J({"t": "pad_has", "ids": [p.stem for p in PADS.glob("*.wav")]})); continue
@@ -483,14 +501,17 @@ async def lan(r, w):
     except Exception as e: print("LAN:", type(e).__name__); await asyncio.sleep(1)  # пауза против перебора
     finally: w.close()
 
+RELAY_UP = [False]; RELAY_TASK = None
 async def relay():
     pause = 1
     while True:
         try:
             async with websockets.connect(f"{RELAY}/ws?role=pc&room={hashlib.sha256(ROOMB).hexdigest()}&token={RTOKEN}", ping_interval=15, ping_timeout=15, max_size=2**21) as ws:
-                pause = 1  # связь с реле есть — сбрасываем паузу
+                pause = 1; RELAY_UP[0] = True   # связь с сервером есть — сбрасываем паузу
                 ch = WS(ws); await serve(await handshake(ch, None))
+        except asyncio.CancelledError: RELAY_UP[0] = False; raise
         except Exception as e: log(f"relay: {type(e).__name__}")
+        RELAY_UP[0] = False
         await asyncio.sleep(pause + random.random()); pause = min(30, pause * 2)
 
 # Код из 6 цифр для входа без камеры: телефон находит ПК в той же сети Wi‑Fi и обменивается с ним ключами,
@@ -583,7 +604,9 @@ async def main():
     while True:  # сеть после перезагрузки может появиться не сразу — ждём, а не падаем
         try: srv = await asyncio.start_server(lan, "0.0.0.0", PORT); break
         except OSError as e: log(f"port busy: {e}"); await asyncio.sleep(5)
-    await asyncio.gather(srv.serve_forever(), announce(), ui_loop(), *([relay()] if RELAY else []))
+    global RELAY_TASK
+    if RELAY: RELAY_TASK = asyncio.ensure_future(relay())
+    await asyncio.gather(srv.serve_forever(), announce(), ui_loop())
 
 def autostart(on):
     exe = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(Path(__file__).resolve())]

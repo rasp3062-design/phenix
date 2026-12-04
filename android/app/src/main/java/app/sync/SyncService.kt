@@ -131,6 +131,16 @@ class SyncService : Service() {
         return Identity(pk, Base64.decode(p, Base64.DEFAULT))
     }
 
+    /** ПК сообщает адрес сервера для связи вне дома: телефон запоминает его, даже если сопрягался до появления сервера. */
+    private fun saveRelay(m: JSONObject) {
+        if (!m.has("relay")) return
+        val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
+        val p = JSONObject(prefs.getString("pairing", null) ?: return)
+        val url = m.optString("relay"); val rt = m.optString("rt")
+        if (url.isNotEmpty() && !url.startsWith("wss://") && !url.startsWith("ws://")) return
+        if (p.optString("relay") != url || p.optString("rt") != rt) prefs.edit().putString("pairing", p.put("relay", url).put("rt", rt).toString()).apply()
+    }
+
     private fun pairing(): Pairing? {
         val raw = getSharedPreferences("phonesync", MODE_PRIVATE).getString("pairing", null) ?: return null
         val p = JSONObject(raw)
@@ -203,7 +213,7 @@ class SyncService : Service() {
                 if (kind == 'S') { screenFrame = data; screenSeq++; continue }
                 val m = JSONObject(String(data))
                 when (m.optString("t")) {
-                    "hello" -> Island.online(true, m.optString("host", "Компьютер")).let { sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер"))) }
+                    "hello" -> { saveRelay(m); Island.online(true, m.optString("host", "Компьютер")); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер"))) }
                     "status" -> Island.status(m).let { sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true)
                         .putExtra("host", m.optString("host", "Компьютер")).putExtra("json", m.toString())) }
                     "ack" -> {
