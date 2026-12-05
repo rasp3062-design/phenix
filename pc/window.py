@@ -35,7 +35,7 @@ class Api:
     def relay_get(self): return self._app.relay_get()
     def relay_set(self, url): return self._app.relay_set(url)
     def audio(self): return self._app.audio()
-    def audio_set(self, out=None, mon=None, gain=None, inp=None, mute=None): return self._app.audio_set(out, mon, gain, inp, mute)
+    def audio_set(self, out=None, mon=None, gain=None, inp=None, mute=None, main=None): return self._app.audio_set(out, mon, gain, inp, mute, main)
     def open_folder(self): self._app.open_folder()
     def open_file(self, path): self._app.open_file(path)
     def send_clip(self): self._app.send_clip()

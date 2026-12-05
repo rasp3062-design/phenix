@@ -25,6 +25,8 @@ const Standby = (() => {
   const DEFC = { idx: 1, secs: false, ratio: 'even', swap: false, align: 'center', dir: 'row', fgk: 'white', fgc: '#F5F5F7', bgc: '#10243A', burn: 'shift' };
   let C = Object.assign({}, DEFC, TPL[1], JSON.parse(localStorage.getItem('phenix.sb') || '{}'));
   const save = () => localStorage.setItem('phenix.sb', JSON.stringify(C));
+  /** Сменить шаблон, не трогая обои: выбранное фото на фоне остаётся при любом шаблоне. */
+  function tpl(cfg, n) { const wall = cfg.bgk === 'photo'; Object.assign(cfg, TPL[n], { idx: n }); if (wall) cfg.bgk = 'photo'; return cfg; }
   let photo = localStorage.getItem('phenix.sb.photo');
   let ctx, root, tick, open = false, shift = [0, 0], touched = Date.now(), timer = 1500, run = false, sx = null, sy = null, L = { m: {}, phone: {} };
   /** Нарисовать с чужими настройками (черновик редактора), не трогая сохранённые. */
@@ -91,7 +93,7 @@ const Standby = (() => {
     const types = full ? [C.left] : C.swap ? [C.right, C.left] : [C.left, C.right];
     const flex = full ? ['1'] : C.ratio === 'left' ? ['2', '1'] : C.ratio === 'right' ? ['1', '2'] : ['1', '1'];
     const align = { top: 'flex-start', center: 'center', bottom: 'flex-end' }[C.align];
-    const bgPhoto = C.bgk === 'photo' && photo && !c.night ? `<img src="${photo}" alt="" style="position:absolute;inset:-12px;width:calc(100% + 24px);height:calc(100% + 24px);object-fit:cover;transform:translate(${sh[0]}px,${sh[1]}px);transition:transform 3s"><div style="position:absolute;inset:0;background:rgba(0,0,0,.35)"></div>` : '';
+    const bgPhoto = C.bgk === 'photo' && photo ? `<img src="${photo}" alt="" style="position:absolute;inset:-12px;width:calc(100% + 24px);height:calc(100% + 24px);object-fit:cover;transform:translate(${sh[0]}px,${sh[1]}px);transition:transform 3s"><div style="position:absolute;inset:0;background:rgba(0,0,0,${c.night ? .7 : .35})"></div>` : '';
     return { c, html: `${bgPhoto}<div style="position:absolute;inset:0;transform:translate(${sh[0]}px,${sh[1]}px);filter:brightness(${dim ? .45 : 1});transition:transform 3s ease-in-out,filter 1.5s">
       <div style="position:absolute;inset:0;display:flex;flex-direction:${C.dir};gap:18px;padding:22px 26px 34px">${types.map((k, i) => {
       const clock = ['digital', 'outline', 'stacked', 'analog'].includes(k);
@@ -110,7 +112,7 @@ const Standby = (() => {
 
   function useTpl(i) {
     const n = (i + TPL.length) % TPL.length, st = $('#sbStage', root); st.style.opacity = 0;
-    setTimeout(() => { Object.assign(C, TPL[n], { idx: n }); save(); st.style.opacity = 1; stage(); }, 180);
+    setTimeout(() => { tpl(C, n); save(); st.style.opacity = 1; stage(); }, 180);
   }
 
   /** Фото уменьшаем, чтобы хранилось на телефоне без тормозов. */
@@ -238,12 +240,12 @@ const Standby = (() => {
         preview: edPreview, body: edBody, fit: edFit, extra: '[data-sb],[data-sb-tpl]',
         click(t, d) {
           const a = t.dataset.e; c.vib(6);
-          if (a === 'tpl') { Object.assign(d, TPL[+t.dataset.i], { idx: +t.dataset.i }); return 'all'; }
+          if (a === 'tpl') { tpl(d, +t.dataset.i); return 'all'; }
           if (a === 'set') { d[t.dataset.k] = JSON.parse(t.dataset.val); return 'all'; }
           if (a === 'photo') { pickPhoto((p) => Editor.set({ _photo: p, bgk: d.bgk === 'photo' || d.left === 'photo' || d.right === 'photo' ? d.bgk : 'photo' })); return; }
           if (a === 'nophoto') { d._photo = null; if (d.bgk === 'photo') d.bgk = 'black'; return 'all'; }
-          if (a === 'reset') { Object.assign(d, TPL[d.idx] || TPL[0]); return 'all'; }
-          if (t.dataset.sbTpl != null) { Object.assign(d, TPL[+t.dataset.sbTpl], { idx: +t.dataset.sbTpl }); return 'all'; }
+          if (a === 'reset') { tpl(d, TPL[d.idx] ? d.idx : 0); return 'all'; }
+          if (t.dataset.sbTpl != null) { tpl(d, +t.dataset.sbTpl); return 'all'; }
           if (t.dataset.sb === 'photo') { pickPhoto((p) => Editor.set({ _photo: p })); return; }
         },
         input(t, d) { if (!t.dataset.eColor) return; d[t.dataset.eColor] = t.value; if (t.dataset.also) Object.assign(d, JSON.parse(t.dataset.also)); return 'prev'; },
@@ -259,7 +261,7 @@ const Standby = (() => {
       prev.addEventListener('pointerdown', (e) => { edX = e.clientX; edY = e.clientY; });
       prev.addEventListener('pointerup', (e) => {
         if (edX == null) return; const dx = e.clientX - edX, dy = e.clientY - edY; edX = null; const d = Editor.draft(); if (!d) return;
-        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) { const n = (d.idx + (dx < 0 ? 1 : -1) + TPL.length) % TPL.length; c.vib(8); Editor.set(Object.assign({}, TPL[n], { idx: n })); }
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.3) { const n = (d.idx + (dx < 0 ? 1 : -1) + TPL.length) % TPL.length; c.vib(8); Editor.set(tpl(Object.assign({}, d), n)); }
       });
     },
     isOpen: () => open,

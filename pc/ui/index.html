@@ -220,6 +220,8 @@ function audioCard() {
    <div class="chips">${['', ...A.list].map((n) => chip(n, n === A.out, 'data-aout')).join('')}</div>
    <span style="font-size:13px;font-weight:600;color:var(--sub)">Слышать звуки саундпада ещё и в</span>
    <div class="chips">${['', ...A.list].filter((n) => n !== A.out).map((n) => chip(n, A.mon.includes(n), 'data-amon')).join('')}</div>` : ''}
+   ${A.cable ? `<button class="btn spring press ${A.main ? '' : 'pri'}" data-amain style="text-align:left">${A.main ? 'Звуки идут в обычный микрофон — выключить' : 'Пустить звуки в обычный микрофон'}</button>
+   <p class="hint" style="margin:-6px 0 0">${A.main ? 'Phenix сейчас главный микрофон Windows' + (A.prev ? ', ваш голос берётся из «' + esc(A.prev) + '»' : '') + '. В Discord и играх оставьте микрофон «По умолчанию». При выходе из Phenix вернётся прежний микрофон.' : 'Windows не даёт программам подмешивать звук прямо в микрофон гарнитуры. Phenix сделает главным свой микрофон и пустит в него ваш голос вместе со звуками — программы с микрофоном «По умолчанию» услышат и то и другое.'}</p>` : ''}
    ${A.cable && A.out === A.cable ? `<span style="font-size:13px;font-weight:600;color:var(--sub)">Ваш микрофон — голос пойдёт в «CABLE Output» вместе со звуками</span>
    <div class="chips">${['-', '', ...(A.inputs || [])].map((n) => `<button class="chip spring press ${(A.inp == null ? '-' : A.inp) === n ? 'sel' : ''}" data-ainp="${esc(n)}" style="text-align:left">${n === '-' ? 'Не подмешивать' : n === '' ? 'Микрофон Windows по умолчанию' : esc(n)}</button>`).join('')}</div>
    <div style="display:flex;gap:12px;align-items:center"><button class="btn spring press ${A.mute ? 'danger' : ''}" data-amute style="flex:none">${A.mute ? 'Микрофон выключен — включить' : 'Выключить микрофон для других'}</button>
@@ -312,7 +314,8 @@ function showPair(d) {
 }
 
 document.addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-nav],[data-aout],[data-amon],[data-ainp],[data-amute]'); if (!t) return;
+  const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-nav],[data-aout],[data-amon],[data-ainp],[data-amute],[data-amain]'); if (!t) return;
+  if (t.dataset.amain != null) { const r = await call('audio_set', null, null, null, null, null, !L.audio.main); if (r) L.audio = r; render(); return toast(r && r.err_main ? r.err_main : L.audio.main ? 'Звуки идут в обычный микрофон' : 'Прежний микрофон возвращён'); }
   if (t.dataset.ainp != null) { L.audio = await call('audio_set', null, null, null, t.dataset.ainp) || L.audio; render(); return toast(L.audio.inp == null ? 'Голос не подмешивается' : L.audio.inp_ok ? 'Голос из микрофона идёт в «CABLE Output»' : 'Не удалось открыть этот микрофон'); }
   if (t.dataset.amute != null) { L.audio = await call('audio_set', null, null, null, null, !L.audio.mute) || L.audio; render(); return toast(L.audio.mute ? 'Микрофон выключен для других' : 'Микрофон включён'); }
   if (t.dataset.aout != null) { L.audio = await call('audio_set', t.dataset.aout, null, null) || L.audio; render(); return toast('Звук идёт в: ' + (t.dataset.aout || 'устройство по умолчанию')); }

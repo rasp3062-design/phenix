@@ -85,7 +85,8 @@ class Mixer:
         self.voice = np.zeros(0, dtype=np.float32) if np is not None else None
         self.level = 0.0
         # inp — ваш микрофон для подмешивания (None — не подмешивать, "" — микрофон Windows по умолчанию); mute — другие вас не слышат
-        base = {"out": None, "mon": [], "gain": 100, "inp": None, "mute": False}
+        # main — Phenix главный микрофон Windows (звуки слышны в программах с микрофоном «По умолчанию»), prev — каким был главный до этого
+        base = {"out": None, "mon": [], "gain": 100, "inp": None, "mute": False, "main": False, "prev": None}
         try: self.cfg = base | json.loads(CFG.read_text(encoding="utf-8"))
         except Exception: self.cfg = base   # out None — сам ищет VB-CABLE
 
@@ -144,7 +145,8 @@ class Mixer:
         try: ins = list(self._inputs())
         except Exception: ins = []
         return {"list": outs, "out": cur, "mon": [m for m in self.cfg["mon"] if m == "" or m in outs], "cable": cable, "gain": self.cfg["gain"],
-                "inputs": ins, "inp": self.cfg["inp"], "mute": bool(self.cfg["mute"]), "inp_ok": self.inp is not None}
+                "inputs": ins, "inp": self.cfg["inp"], "mute": bool(self.cfg["mute"]), "inp_ok": self.inp is not None,
+                "main": bool(self.cfg["main"]), "prev": self.cfg["prev"]}
 
     def configure(self, out=None, mon=None, gain=None, inp=None, mute=None):
         """out — главное устройство (туда идёт голос и звуки), mon — где ещё слышать звуки саундпада,
@@ -155,19 +157,77 @@ class Mixer:
         if gain is not None: self.cfg["gain"] = max(0, min(200, int(gain)))
         if inp is not None: self.cfg["inp"] = None if inp == "-" else str(inp)
         if mute is not None: self.cfg["mute"] = bool(mute)
-        try: CFG.parent.mkdir(parents=True, exist_ok=True); CFG.write_text(json.dumps(self.cfg, ensure_ascii=False), encoding="utf-8")
-        except OSError: pass
+        self._save()
         if before != (self.cfg["out"], list(self.cfg["mon"]), self.cfg["inp"]):
             self.close()                # потоки откроются заново уже в новые устройства
             self.start()
         return self.devices()
 
+    def _save(self):
+        try: CFG.parent.mkdir(parents=True, exist_ok=True); CFG.write_text(json.dumps(self.cfg, ensure_ascii=False), encoding="utf-8")
+        except OSError: pass
+
+    def _voice_dev(self):
+        """Какой микрофон подмешивать. «По умолчанию» при включённом «главном микрофоне» — тот, что был главным до Phenix."""
+        name = self.cfg.get("inp")
+        if name == "" and self.cfg.get("main"): name = self.cfg.get("prev") or None
+        if name and name.startswith("CABLE Output"): return None   # свой же выход — было бы эхо
+        return name
+
     def start(self):
         """Если выбран ваш микрофон — сразу открыть его и виртуальный микрофон: голос идёт всегда, а не только когда играет звук."""
-        if self.cfg.get("inp") is None or not sd: return
+        if not sd: return
+        if self.cfg.get("main"): self._make_main(True)   # после запуска Phenix снова главный микрофон
+        name = self._voice_dev()
+        if name is None: return
         if self.ensure() and not self.inp:
-            try: self.inp = Inp(self, self._candidates(self.cfg["inp"], inp=True))
+            try: self.inp = Inp(self, self._candidates(name, inp=True))
             except Exception: self.inp = None
+
+    def _make_main(self, on):
+        import winaudio
+        ids = winaudio.mics()
+        if on:
+            cable = next((n for n in ids if n.startswith("CABLE Output")), None)
+            return bool(cable) and winaudio.set_default(ids[cable])
+        prev = self.cfg.get("prev")
+        return prev in ids and winaudio.set_default(ids[prev])
+
+    def _default_in(self):
+        apis = [a["name"] for a in sd.query_hostapis()]
+        if "Windows WASAPI" not in apis: return None
+        i = sd.query_hostapis(apis.index("Windows WASAPI"))["default_input_device"]
+        return sd.query_devices(i)["name"] if i >= 0 else None
+
+    def set_main(self, on):
+        """Звуки «в обычный микрофон»: Windows не пускает программы в настоящий микрофон, поэтому Phenix делает главным свой
+        (CABLE Output) и пускает туда ваш голос из прежнего главного микрофона. Выключение возвращает прежний. Пустая строка — получилось."""
+        import winaudio
+        on = bool(on)
+        if not sd: return "нет звуковых модулей"
+        if on and not any(n.startswith("CABLE Output") for n in winaudio.mics()):
+            return "нужен бесплатный драйвер VB-CABLE (vb-audio.com/Cable)"
+        self.close()
+        try: sd._terminate(); sd._initialize()   # Windows могла сменить главный микрофон — перечитать устройства
+        except Exception: pass
+        err = ""
+        if on:
+            cur = self._default_in()
+            if cur and not cur.startswith("CABLE Output"): self.cfg["prev"] = cur
+            if self.cfg["inp"] is None: self.cfg["inp"] = ""   # голос из прежнего главного микрофона
+            self.cfg["out"] = None                               # звуки и голос — в виртуальный микрофон
+            if not self._make_main(True): err = "Windows не дала сменить главный микрофон"
+        elif self.cfg.get("main") and not self._make_main(False):
+            err = "не удалось вернуть прежний микрофон — выберите его в «Параметры → Звук»"
+        self.cfg["main"] = on and not err
+        self._save(); self.start()
+        return err
+
+    def release(self):
+        """При выходе из Phenix вернуть прежний главный микрофон: без Phenix голос в CABLE не идёт. При запуске Phenix вернёт свой."""
+        if self.cfg.get("main"):
+            try: self._make_main(False)
+            except Exception: pass
 
     def set_mute(self, on=None):
         """Выключить/включить голос для других (on=None — переключить). Возвращает новое состояние."""

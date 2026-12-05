@@ -201,6 +201,7 @@ namespace PhenixSetup
                 try { await steps[i].run(); }
                 catch (Exception ex)
                 {
+                    if (i == 0 && ex is LockedException le) { busy = false; ShowLocked(le); return; }
                     if (i == 0) { busy = false; ShowError("Не удалось скопировать файлы", ex.Message); return; }
                     engine.Warnings.Add($"{steps[i].label}: {ex.Message}");
                 }
@@ -309,6 +310,39 @@ namespace PhenixSetup
             return bmp;
         }
 
+        // ---------- файлы заняты другими программами ----------
+        void ShowLocked(LockedException le)
+        {
+            var who = Locks.Holders(le.Files);
+            var names = who.Select(w => w.name).Distinct().ToList();
+            var s = new StackPanel();
+            s.Children.Add(Ui.Title("Файлы Phenix заняты"));
+            if (names.Count > 0)
+            {
+                s.Children.Add(Ui.T("Их сейчас использует:", 13, Ui.Sub, null, 8));
+                var box = new StackPanel();
+                foreach (var n in names) box.Children.Add(Ui.T("•  " + n, 14, Ui.Text, FontWeights.SemiBold, 4));
+                s.Children.Add(new Border { Background = Ui.Br("#10241A"), CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 8, 12, 12), Margin = new Thickness(0, 10, 0, 0), Child = box });
+                s.Children.Add(Ui.T("Phenix может закрыть эти программы и продолжить установку. Сохраните в них то, что не сохранено.", 13, Ui.Sub, null, 12));
+                Show(s,
+                    Ui.Button(names.Count == 1 ? "Закрыть её и продолжить" : "Закрыть их и продолжить", async () =>
+                    {
+                        busy = true; Show(new StackPanel { Children = { Ui.Title("Закрываю программы…"), Ui.T(string.Join(", ", names), 13, Ui.Sub, null, 8) } });
+                        await Task.Run(() => Locks.Close(who.Select(w => w.pid)));
+                        await Task.Delay(500);
+                        StartInstall();
+                    }),
+                    Ui.Link("Продолжить, не закрывая", () => { engine.MoveLocked = true; StartInstall(); }),
+                    Ui.Link("Отмена", Close));
+            }
+            else
+            {
+                // программа не нашлась (служба или уже закрылась): занятые файлы кладём рядом, они подхватятся после перезапуска
+                s.Children.Add(Ui.T("Файлы держит служба Windows или программа, которую нельзя закрыть. Phenix положит новые файлы рядом — они заработают после перезапуска компьютера.", 13, Ui.Sub, null, 8));
+                Show(s, Ui.Button("Продолжить установку", () => { engine.MoveLocked = true; StartInstall(); }), Ui.Link("Отмена", Close));
+            }
+        }
+
         // ---------- ошибки ----------
         void ShowError(string title, string details)
         {
@@ -326,8 +360,21 @@ namespace PhenixSetup
             var s = new StackPanel();
             s.Children.Add(vessel);
             s.Children.Add(Ui.Title("Удалить Phenix?", 22));
-            s.Children.Add(Ui.T("Удалятся программа, Phenix Camera, автозапуск и значки. Драйвер микрофона VB-CABLE останется — его можно удалить отдельно в «Программы и компоненты».", 13, Ui.Sub, null, 10));
-            Show(s, Ui.Button("Удалить", async () =>
+            s.Children.Add(Ui.T("Удалятся программа, Phenix Camera, автозапуск, значки и запись в «Программах и компонентах».", 13, Ui.Sub, null, 10));
+            bool data = true;
+            var list = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
+            list.Children.Add(Option("Удалить и мои данные", "Подключённые телефоны, настройки, звуки саундпада. Без этого при новой установке всё вернётся как было", () => data, v => data = v));
+            s.Children.Add(list);
+            s.Children.Add(Ui.T("Драйвер микрофона VB-CABLE — отдельная программа: она останется, её можно удалить в «Программах и компонентах».", 12, Ui.Faint, null, 12));
+            Show(s, Ui.Button("Удалить", () => ConfirmUninstall(data), danger: true), Ui.Link("Отмена", Close));
+        }
+
+        void ConfirmUninstall(bool data)
+        {
+            var s = new StackPanel();
+            s.Children.Add(Ui.Title("Точно удалить?", 22));
+            s.Children.Add(Ui.T("Phenix полностью исчезнет с компьютера" + (data ? ", вместе с подключёнными телефонами и настройками" : "") + ". Отменить это нельзя.", 13, Ui.Sub, null, 10));
+            Show(s, Ui.Button("Да, удалить", async () =>
             {
                 busy = true;
                 var v = new Vessel(64); v.SetLevel(1, 0);
@@ -336,11 +383,14 @@ namespace PhenixSetup
                 var start = DateTime.Now;
                 frame = (_, __) => v.SetLevel(Math.Max(0, 1 - (DateTime.Now - start).TotalMilliseconds / 1600), (DateTime.Now - start).TotalMilliseconds / 260);
                 CompositionTarget.Rendering += frame;
-                await Task.WhenAll(Task.Run(Engine.Uninstall), Task.Delay(1600));
+                var work = Task.Run(() => Engine.Uninstall(data));
+                await Task.WhenAll(work, Task.Delay(1600));
                 busy = false;
-                var d = new StackPanel(); d.Children.Add(Ui.Title("Phenix удалён")); d.Children.Add(Ui.T("Спасибо, что пользовались.", 13, Ui.Sub, null, 8));
+                var d = new StackPanel(); d.Children.Add(Ui.Title("Phenix удалён"));
+                d.Children.Add(Ui.T(work.Result ? "Некоторые файлы были заняты другими программами (например, камеру держал Discord или браузер) — они удалятся при перезагрузке компьютера."
+                                                : "С компьютера удалено всё. Спасибо, что пользовались.", 13, Ui.Sub, null, 8));
                 Show(d, Ui.Button("Закрыть", Close));
-            }, danger: true), Ui.Link("Отмена", Close));
+            }, danger: true), Ui.Link("Нет, оставить", ShowUninstall));
         }
     }
 }

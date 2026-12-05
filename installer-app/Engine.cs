@@ -24,6 +24,8 @@ namespace PhenixSetup
         static string Desktop => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Phenix.lnk");
 
         public bool Camera = true, Mic = true, AutoStart = true, DesktopIcon = true;
+        /// <summary>Не закрывать программы, а положить новые файлы рядом с занятыми (подхватятся после перезапуска программ).</summary>
+        public bool MoveLocked;
         public readonly List<string> Warnings = new List<string>();
 
         public List<(string label, Func<Task> run)> Steps()
@@ -43,15 +45,28 @@ namespace PhenixSetup
             foreach (var p in Process.GetProcessesByName("Phenix-PC")) { try { p.Kill(true); p.WaitForExit(3000); } catch { } }
             Directory.CreateDirectory(Path.Combine(Dir, "drivers"));
             var asm = Assembly.GetExecutingAssembly();
-            foreach (var name in asm.GetManifestResourceNames().Where(n => n.StartsWith("payload/")))
+            var locked = new List<string>(); string why = null;
+            void Put(string target, Func<Stream> open)
             {
-                var target = Path.Combine(Dir, name.Substring("payload/".Length).Replace('/', Path.DirectorySeparatorChar));
-                using var src = asm.GetManifestResourceStream(name);
-                using var dst = File.Create(target);
-                src.CopyTo(dst);
+                try { Write(target, open); }
+                catch (IOException ex) when (File.Exists(target))
+                {
+                    if (!MoveLocked) { locked.Add(target); why ??= ex.Message; return; }
+                    Locks.MoveAside(target); Write(target, open);   // занят — старый в сторону, новый на его место
+                }
             }
-            File.Copy(Environment.ProcessPath, Path.Combine(Dir, "Uninstall Phenix.exe"), true);   // он же — удаление
+            foreach (var name in asm.GetManifestResourceNames().Where(n => n.StartsWith("payload/")))
+                Put(Path.Combine(Dir, name.Substring("payload/".Length).Replace('/', Path.DirectorySeparatorChar)), () => asm.GetManifestResourceStream(name));
+            Put(Path.Combine(Dir, "Uninstall Phenix.exe"), () => File.OpenRead(Environment.ProcessPath));   // он же — удаление
+            if (locked.Count > 0) throw new LockedException(locked, why);
         });
+
+        static void Write(string target, Func<Stream> open)
+        {
+            using var src = open();
+            using var dst = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+            src.CopyTo(dst);
+        }
 
         Task RegisterCamera() => Task.Run(() =>
         {
@@ -89,6 +104,7 @@ namespace PhenixSetup
             Directory.CreateDirectory(StartMenu);
             Link(Path.Combine(StartMenu, "Phenix.lnk"), "");
             Link(Path.Combine(StartMenu, "Подключить телефон (QR).lnk"), "--pair");
+            Link(Path.Combine(StartMenu, "Удалить Phenix.lnk"), "--uninstall", Path.Combine(Dir, "Uninstall Phenix.exe"));
             if (DesktopIcon) Link(Desktop, "");
         });
 
@@ -132,10 +148,13 @@ namespace PhenixSetup
         }
 
         // ---------- удаление ----------
-        public static void Uninstall()
+        /// <summary>Полное удаление. data — вместе с настройками и подключёнными телефонами. true — часть файлов была занята
+        /// другими программами и удалится при перезагрузке.</summary>
+        public static bool Uninstall(bool data)
         {
             foreach (var p in Process.GetProcessesByName("Phenix-PC")) { try { p.Kill(true); p.WaitForExit(3000); } catch { } }
-            if (File.Exists(Exe)) Run(Exe, "--uninstall");
+            if (File.Exists(Exe)) Run(Exe, "--uninstall");   // автозапуск и прежний микрофон Windows
+            Run(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /TN Phenix /F");   // на случай, если программы уже нет
             var cam = Path.Combine(Dir, "drivers", "PhenixCamera64.dll");
             if (File.Exists(cam)) Run(Path.Combine(Environment.SystemDirectory, "regsvr32.exe"), $"/u /s \"{cam}\"");
             var wow = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysWOW64", "regsvr32.exe");
@@ -144,8 +163,27 @@ namespace PhenixSetup
             try { Directory.Delete(StartMenu, true); } catch { }
             try { File.Delete(Desktop); } catch { }
             try { Registry.LocalMachine.DeleteSubKeyTree(UninstallKey, false); } catch { }
+            try { Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)?.DeleteValue("Phenix", false); } catch { }
+            if (data) { try { Directory.Delete(UserData, true); } catch { } }   // ключи, подключённые телефоны, настройки, звуки саундпада
+            try { Directory.Delete(Path.Combine(Path.GetTempPath(), "phenix-vbcable"), true); } catch { }
+            try { File.Delete(Path.Combine(Path.GetTempPath(), "phenix-vbcable.zip")); } catch { }
+
+            // Файлы программы. Занятые (например, камеру держит Discord) Windows удалит при перезагрузке.
+            bool later = false; var self = Environment.ProcessPath;
+            if (Directory.Exists(Dir))
+            {
+                foreach (var f in Directory.EnumerateFiles(Dir, "*", SearchOption.AllDirectories).ToList())
+                {
+                    if (string.Equals(f, self, StringComparison.OrdinalIgnoreCase)) continue;
+                    try { File.Delete(f); } catch { later = true; Locks.DeleteOnReboot(f); }
+                }
+                foreach (var d in Directory.EnumerateDirectories(Dir, "*", SearchOption.AllDirectories).OrderByDescending(x => x.Length).ToList())
+                    try { Directory.Delete(d); } catch { Locks.DeleteOnReboot(d); }
+                if (later) Locks.DeleteOnReboot(Dir);
+            }
             // Удалить папку, в которой лежит сам удалитель, можно только после выхода из него
             Process.Start(new ProcessStartInfo("cmd.exe", $"/c timeout /t 2 /nobreak >nul & rmdir /s /q \"{Dir}\"") { CreateNoWindow = true, UseShellExecute = false });
+            return later;
         }
 
         static int Run(string file, string args, int timeoutMs = 60_000)
@@ -158,12 +196,12 @@ namespace PhenixSetup
             catch { return -1; }
         }
 
-        static void Link(string path, string args)
+        static void Link(string path, string args, string target = null)
         {
             var shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
             dynamic sh = shell;
             dynamic lnk = sh.CreateShortcut(path);
-            lnk.TargetPath = Exe; lnk.Arguments = args; lnk.WorkingDirectory = Dir; lnk.IconLocation = Exe + ",0";
+            lnk.TargetPath = target ?? Exe; lnk.Arguments = args; lnk.WorkingDirectory = Dir; lnk.IconLocation = (target ?? Exe) + ",0";
             lnk.Save();
         }
     }

@@ -114,7 +114,6 @@ class Power:
 POWER = Power()
 CAM = PhenixCamera()
 MIX = Mixer()
-threading.Thread(target=MIX.start, daemon=True).start()   # ваш микрофон → виртуальный микрофон, если выбран
 SCREEN = Screen()
 PADS = D / "pads"; PADS.mkdir(exist_ok=True)
 
@@ -164,8 +163,9 @@ class App:
     def send_clip(self): self.send_json({"t": "clip", "text": paste()[:20000]})
     def pair_qr(self): return pair(show=False)
     def audio(self): return MIX.devices()
-    def audio_set(self, out=None, mon=None, gain=None, inp=None, mute=None):
-        d = MIX.configure(out, mon, gain, inp, mute)
+    def audio_set(self, out=None, mon=None, gain=None, inp=None, mute=None, main=None):
+        err = MIX.set_main(main) if main is not None else ""
+        d = MIX.configure(out, mon, gain, inp, mute) | ({"err_main": err} if err else {})
         self.send_json({"t": "audio_devs", **d})   # телефон тоже видит новый выбор
         return d
     def relay_get(self): return {"url": RELAY, "online": RELAY_UP[0]}
@@ -435,7 +435,10 @@ async def _serve(sess):
                 if t == "audio_devs":   # куда на ПК идут звуки саундпада и голос
                     await sess.send(b"J", J({"t": "audio_devs", **await asyncio.to_thread(MIX.devices)})); continue
                 if t == "audio_set":
+                    err = await asyncio.to_thread(MIX.set_main, m["main"]) if m.get("main") is not None else ""
                     d = await asyncio.to_thread(MIX.configure, m.get("out"), m.get("mon"), m.get("gain"), m.get("inp"), m.get("mute"))
+                    if err: d["err_main"] = err
+                    if m.get("main") is not None and not err: APP.act("mic", "Звуки идут в обычный микрофон" if d.get("main") else "Прежний микрофон возвращён", "Программы с микрофоном «По умолчанию»" if d.get("main") else "", 3000)
                     if m.get("mute") is not None: APP.act("mic", "Микрофон выключен" if d.get("mute") else "Микрофон включён", "Для других в Discord и играх", 2200)
                     await sess.send(b"J", J({"t": "audio_devs", **d})); APP.push("audio", d); continue
                 if t == "pad_has":   # какие звуки саундпада уже есть на ПК
@@ -600,6 +603,7 @@ async def ui_loop():
         await asyncio.sleep(2)
 
 async def main():
+    threading.Thread(target=MIX.start, daemon=True).start()   # ваш микрофон → виртуальный микрофон, если выбран
     APP.loop = asyncio.get_running_loop()
     while True:  # сеть после перезагрузки может появиться не сразу — ждём, а не падаем
         try: srv = await asyncio.start_server(lan, "0.0.0.0", PORT); break
@@ -679,7 +683,7 @@ def gui(hidden):
             pystray.MenuItem("Показывать остров", lambda: APP.ui.island_set_mode("off" if APP.ui.island_wanted() else "phenix"), checked=lambda _: APP.ui.island_wanted())])),
         pystray.MenuItem("Открыть папку Phenix", lambda: os.startfile(ROOT) if OS == "Windows" else None),
         pystray.MenuItem("Журнал", lambda: os.startfile(D / "agent.log") if OS == "Windows" else None),
-        pystray.MenuItem("Выход", lambda i: (i.stop(), os._exit(0))),
+        pystray.MenuItem("Выход", lambda i: (i.stop(), MIX.release(), os._exit(0))),
     ))
     def refresh():
         while True:
@@ -691,7 +695,7 @@ def gui(hidden):
     APP.ui.start(hidden)      # окно — в главном потоке; закрытие прячет его в трей
 
 if "--install" in sys.argv: autostart(True); sys.exit()
-if "--uninstall" in sys.argv: autostart(False); sys.exit()
+if "--uninstall" in sys.argv: autostart(False); MIX.release(); sys.exit()   # удаление: убрать автозапуск и вернуть прежний микрофон Windows
 LOCK = single_instance()
 if "--pair" in sys.argv: pair()
 elif LOCK is not None and not peers(): pair(show=False)   # телефон ещё не подключён — готовим код заранее

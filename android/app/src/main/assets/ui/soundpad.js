@@ -142,10 +142,11 @@ const Soundpad = (() => {
        <label style="font-size:12px;color:var(--sub)">Громкость звуков ${P.vol}%<input type="range" min="0" max="100" value="${P.vol}" data-p-vol style="width:100%;accent-color:var(--acc)"></label>
        ${tg('phone', 'Слышно на телефоне', P.out !== 'pc')}
        ${tg('pc', 'Играть на компьютере', P.out !== 'phone')}
+       ${P.out !== 'phone' && pcOn() && AD.cable ? tg('main', 'Звуки в обычный микрофон', !!AD.main) : ''}
        ${P.out !== 'phone' && pcOn() ? `<button data-p="dev" style="display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:8px 10px;border-radius:12px;background:var(--chip)"><span style="font-size:11px;color:var(--sub)">Куда на ПК</span><b style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ctx.esc(devName(AD.out))}${AD.mon && AD.mon.length ? ' + ещё ' + AD.mon.length : ''}</b></button>
        ${AD.out && AD.out === AD.cable ? `<button data-p="mute" style="display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border-radius:12px;background:${AD.mute ? 'rgba(255,90,95,.2)' : 'var(--chip)'};color:${AD.mute ? 'var(--red)' : 'var(--text)'};font-size:12px;font-weight:600">${ctx.svg(AD.mute ? 'M3 3l18 18M9 9v3a3 3 0 0 0 5 2.2M15 9.3V5a3 3 0 0 0-5.7-1.3M19 11a7 7 0 0 1-1.1 3.7M5 11a7 7 0 0 0 11.4 5.4M12 18v3' : 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 11a7 7 0 0 1-14 0M12 18v3', 18)}<span style="flex:1;text-align:left">${AD.mute ? 'Микрофон выключен' : 'Микрофон включён'}<span style="display:block;font-size:10px;font-weight:400;color:var(--sub)">${AD.inp != null ? 'для других в Discord и играх' : 'голос не подмешан — выберите в «Куда на ПК»'}</span></span></button>
        <label style="font-size:12px;color:var(--sub)">Громкость голоса для других ${AD.gain ?? 100}%<input type="range" min="0" max="200" step="5" value="${AD.gain ?? 100}" data-p-gain style="width:100%;accent-color:var(--acc)"></label>` : ''}` : ''}
-       <div style="font-size:12px;color:var(--sub);line-height:1.45;margin-top:auto">${P.out === 'phone' ? 'Звуки играют только на телефоне.' : !pcOn() ? 'Компьютер не на связи — звуки играют на телефоне.' : AD.out && AD.out === AD.cable ? 'Звуки идут в микрофон ПК — в Discord или игре выберите «CABLE Output».' : 'Звуки идут в выбранное устройство компьютера.'}</div>
+       <div style="font-size:12px;color:var(--sub);line-height:1.45;margin-top:auto">${P.out === 'phone' ? 'Звуки играют только на телефоне.' : !pcOn() ? 'Компьютер не на связи — звуки играют на телефоне.' : AD.main ? 'Звуки и ваш голос идут в обычный микрофон: в Discord или игре оставьте микрофон «По умолчанию».' : AD.out && AD.out === AD.cable ? 'Звуки идут в микрофон ПК — в Discord или игре выберите «CABLE Output» или включите «Звуки в обычный микрофон».' : 'Звуки идут в выбранное устройство компьютера.'}</div>
       </div>
       <div class="card" style="padding:8px 8px 8px 14px;display:flex;align-items:center;gap:8px"><span style="flex:1;min-width:0"><span style="display:block;font-size:11px;color:var(--sub)">${names.length ? 'Сейчас играет' : 'Ничего не играет'}</span><b style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${names.length ? ctx.esc(names.join(', ')) : 'Нажмите на кнопку'}</b></span>
        <button data-p="stop" aria-label="Остановить всё" style="width:40px;height:40px;border-radius:20px;background:${names.length ? 'var(--red)' : 'var(--chip)'};color:#111">■</button></div>
@@ -303,6 +304,7 @@ const Soundpad = (() => {
       root.addEventListener('click', (e) => {
         const t = e.target.closest('[data-p],[data-p-bank],[data-p-out],[data-p-tg]'); if (!t) return;
         if (t.dataset.pOut) { P.out = t.dataset.pOut; save(); return draw(); }
+        if (t.dataset.pTg === 'main') { AD.main = !AD.main; ctx.vib(10); ctx.N.audioSet(JSON.stringify({ main: AD.main })); ctx.island(AD.main ? 'Phenix становится микрофоном Windows…' : 'Возвращаю прежний микрофон…'); return draw(); }
         if (t.dataset.pTg) {   // телефон / ПК: хотя бы одно остаётся включённым
           const ph = P.out !== 'pc', pc = P.out !== 'phone', nph = t.dataset.pTg === 'phone' ? !ph : ph, npc = t.dataset.pTg === 'pc' ? !pc : pc;
           P.out = nph && npc ? 'both' : nph ? 'phone' : npc ? 'pc' : (t.dataset.pTg === 'phone' ? 'pc' : 'phone');
@@ -324,7 +326,7 @@ const Soundpad = (() => {
     isOpen: () => open,
     event(type, d) {
       if (type === 'pad_has') { onPc.clear(); (d.ids || []).forEach((x) => onPc.add(x)); savePc(); }
-      else if (type === 'audio_devs') { AD = d || {}; if (open) draw(); if (devSheet.paint && document.getElementById('devSheet')) devSheet.paint(); }
+      else if (type === 'audio_devs') { AD = d || {}; if (AD.err_main) ctx && ctx.island('ПК: ' + AD.err_main); else if (AD.main && open) ctx.island('Звуки идут в обычный микрофон ПК'); if (open) draw(); if (devSheet.paint && document.getElementById('devSheet')) devSheet.paint(); }
       else if (type === 'pad_err') { onPc.delete(d.id); savePc(); ctx && ctx.island('ПК: ' + (d.err || 'звук не проиграл')); }
     }
   };
