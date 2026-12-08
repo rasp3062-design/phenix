@@ -47,7 +47,8 @@ object Island {
     fun refresh(ctx: Context) = main.post {
         val app = ctx.applicationContext
         hyper = null
-        SysIsland.setEnabled(app, useSys(app) && paired(app))   // системный остров живёт и при открытом Phenix
+        SysIsland.setEnabled(app, useSys(app) && paired(app))
+        SysIsland.reconfigure()   // пока Phenix открыт, остров спрятан (и системный, и свой), вне приложения — снова на месте
         val want = enabled(app) && !Remote.visible
         val acc = PhenixAccess.service()
         val ctxToUse: Context = acc ?: app

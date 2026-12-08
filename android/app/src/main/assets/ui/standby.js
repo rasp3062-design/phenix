@@ -214,7 +214,7 @@ const Standby = (() => {
       if (open) return; ctx = c; open = true; L = c.L;
       if (!auto) c.N.orient('landscape');
       c.N.keepOn(true); c.N.immersive && c.N.immersive(true);     // во весь экран: без часов и кнопок навигации
-      document.getElementById('dock').classList.add('hide'); document.getElementById('island').style.display = 'none';
+      document.getElementById('dock').classList.add('hide');
       document.documentElement.classList.add('locked');
       build(); stage();
       let n = 0;
@@ -228,7 +228,7 @@ const Standby = (() => {
     close() {
       if (!open) return; open = false; clearInterval(tick);
       root.remove(); root = null;
-      document.getElementById('island').style.display = ''; document.documentElement.classList.remove('locked');
+      document.documentElement.classList.remove('locked');
       ctx.N.keepOn(false); ctx.N.immersive && ctx.N.immersive(false); ctx.back();
     },
     /** Экран «Изменить StandBy» (из «Дизайна» или кнопкой в самом StandBy). */

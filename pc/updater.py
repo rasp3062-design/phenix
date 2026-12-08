@@ -53,11 +53,24 @@ def download(asset, progress=None, dest_dir=None):
     return path
 
 
-def run_setup(path):
-    """Запустить установщик в режиме обновления. Windows спросит права администратора, дальше всё само."""
+def _runas(path):
     import ctypes
     r = ctypes.windll.shell32.ShellExecuteW(None, "runas", path, "--update", None, 1)
     if r <= 32: raise OSError("установка обновления отменена")
+
+
+def run_setup(path):
+    """Запустить установщик в режиме обновления.
+    Обычно — через задачу PhenixUpdate (её создал установщик с правами администратора): Windows ничего не спрашивает.
+    Если задачи нет (первое обновление со старой версии) — обычный запуск, Windows один раз спросит разрешение.
+    Установщик сам закроет Phenix, обновит его и запустит снова."""
+    import subprocess, threading
+    sch = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "schtasks.exe")
+    try: ok = subprocess.run([sch, "/Run", "/TN", "PhenixUpdate"], capture_output=True, creationflags=0x08000000, timeout=20).returncode == 0
+    except Exception: ok = False
+    if not ok: return _runas(path)
+    # установщик закроет этот процесс; если через минуту мы всё ещё живы — задача не сработала, спросим Windows
+    t = threading.Timer(60, lambda: _runas(path)); t.daemon = True; t.start()
 
 
 class Updater:
@@ -100,7 +113,7 @@ class Updater:
                     n = int(p * 20)
                     if n != last[0]: last[0] = n; self.app.push("update_prog", {"p": p}); self.app.act("down", "Загружаю обновление", f"{int(p * 100)}%", 4000, prog=p)
                 path = download(self.info["setup"], prog)
-                self.app.act("ok", "Обновление загружено", "Подтвердите установку в окне Windows", 6000)
+                self.app.act("ok", "Обновление загружено", "Устанавливаю — Phenix перезапустится сам", 6000)
                 run_setup(path)   # установщик сам закроет Phenix, обновит и запустит снова
             except Exception as e:
                 self.err = str(e) or "не получилось"; self.app.act("off", "Обновление не установилось", self.err, 5000)

@@ -117,7 +117,7 @@ object SysIsland {
     private fun post(floatUp: Boolean) {
         val c = ctx ?: return
         if (!enabled) return
-        if (!online && !ev) { cancel(); return }
+        if ((!online && !ev) || Remote.visible) { cancel(); return }   // внутри Phenix острова нет
         runCatching { c.getSystemService(NotificationManager::class.java).notify(ID, build(c, floatUp)) }
     }
 

@@ -292,7 +292,7 @@ const Soundpad = (() => {
     open(c) {
       if (open) return; ctx = c; open = true;
       c.N.orient('landscape'); c.N.immersive && c.N.immersive(true);   // во весь экран: без часов и кнопок навигации
-      document.getElementById('dock').classList.add('hide'); document.getElementById('island').style.display = 'none';
+      document.getElementById('dock').classList.add('hide');
       root = document.createElement('div'); root.id = 'pad';
       root.style.cssText = 'position:fixed;inset:0;z-index:85;background:var(--bg);color:var(--text);animation:in .35s both';
       document.body.appendChild(root); draw();
@@ -322,7 +322,7 @@ const Soundpad = (() => {
         else if (a === 'new') { const n = GRIDS[P.grid][0] * GRIDS[P.grid][1], pads = bank().pads; let i = 0; while (i < n && pads[i] && pads[i].name) i++; if (i >= n) ctx.island('Свободных кнопок нет'); else padSheet(i); }
       });
     },
-    close() { if (!open) return; open = false; stopAll(); closeSheet(); root.remove(); root = null; document.getElementById('island').style.display = ''; ctx.N.immersive && ctx.N.immersive(false); ctx.back(); },
+    close() { if (!open) return; open = false; stopAll(); closeSheet(); root.remove(); root = null; ctx.N.immersive && ctx.N.immersive(false); ctx.back(); },
     isOpen: () => open,
     event(type, d) {
       if (type === 'pad_has') { onPc.clear(); (d.ids || []).forEach((x) => onPc.add(x)); savePc(); }

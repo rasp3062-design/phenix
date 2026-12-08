@@ -117,8 +117,37 @@ namespace PhenixSetup
             if (DesktopIcon) Link(Desktop, "");
         });
 
+        /// <summary>Задача PhenixUpdate с повышенными правами: Phenix запускает её кнопкой «Обновить», и Windows не спрашивает разрешения.
+        /// Сам скрипт лежит в Program Files (менять его может только администратор) и ставит только официальный релиз.</summary>
+        void UpdateTask()
+        {
+            var ps1 = Path.Combine(Dir, "update.ps1");
+            File.WriteAllText(ps1, UpdateScript, new System.Text.UTF8Encoding(true));
+            var tr = $"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \\\"{ps1}\\\"";
+            Run(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), $"/Create /TN PhenixUpdate /SC ONCE /ST 00:00 /RL HIGHEST /F /TR \"{tr}\"");
+        }
+
+        const string UpdateScript = @"# Phenix: установка обновления без окна «Разрешить изменения?» — задачу PhenixUpdate создал установщик.
+# Берёт только официальный релиз с GitHub и сверяет размер и SHA-256 из latest.json.
+$ErrorActionPreference = 'Stop'
+$repo = 'rasp3062-design/phenix'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = 'Phenix-updater'
+$j = $wc.DownloadString(""https://github.com/$repo/releases/latest/download/latest.json"") | ConvertFrom-Json
+$a = $j.setup
+if (-not $a.url.StartsWith(""https://github.com/$repo/releases/download/"")) { exit 2 }
+$dir = Join-Path $PSScriptRoot 'update'; New-Item -ItemType Directory -Force $dir | Out-Null
+$dst = Join-Path $dir 'Phenix-Setup.exe'
+function Test-Good($f) { (Test-Path $f) -and ((Get-Item $f).Length -eq [int64]$a.size) -and ((Get-FileHash $f -Algorithm SHA256).Hash -eq $a.sha256.ToUpper()) }
+$src = Join-Path $env:TEMP 'Phenix-Setup.exe'   # Phenix уже скачал его (с прогрессом в окне) — копируем в защищённую папку и проверяем там
+if (Test-Path $src) { Copy-Item $src $dst -Force }
+if (-not (Test-Good $dst)) { $wc.DownloadFile($a.url, $dst); if (-not (Test-Good $dst)) { Remove-Item $dst -Force; exit 3 } }
+Start-Process $dst -ArgumentList '--update'
+";
+
         Task Register() => Task.Run(() =>
         {
+            try { UpdateTask(); } catch { }
             using var k = Registry.LocalMachine.CreateSubKey(UninstallKey);
             var size = new DirectoryInfo(Dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) / 1024;
             k.SetValue("DisplayName", "Phenix");
@@ -164,6 +193,7 @@ namespace PhenixSetup
             foreach (var p in Process.GetProcessesByName("Phenix-PC")) { try { p.Kill(true); p.WaitForExit(3000); } catch { } }
             if (File.Exists(Exe)) Run(Exe, "--uninstall");   // автозапуск и прежний микрофон Windows
             Run(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /TN Phenix /F");   // на случай, если программы уже нет
+            Run(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /TN PhenixUpdate /F");
             var cam = Path.Combine(Dir, "drivers", "PhenixCamera64.dll");
             if (File.Exists(cam)) Run(Path.Combine(Environment.SystemDirectory, "regsvr32.exe"), $"/u /s \"{cam}\"");
             var wow = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysWOW64", "regsvr32.exe");

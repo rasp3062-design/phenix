@@ -76,7 +76,7 @@ namespace PhenixSetup
             Width += 24; Height += 24;
 
             if (uninstall) ShowUninstall();
-            else if (this.update) { engine.KeepCurrent(); Loaded += (_, __) => StartInstall(); }   // облачное обновление: сразу ставим, с прежними настройками
+            else if (this.update) { engine.KeepCurrent(); engine.MoveLocked = true; Loaded += (_, __) => StartInstall(); }   // облачное обновление: сразу ставим, с прежними настройками
             else ShowHello();
         }
 

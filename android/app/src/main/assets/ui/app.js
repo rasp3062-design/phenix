@@ -81,15 +81,15 @@ function metric(k) {
   return { has: true, v, pct, bad, txt: v + (d.unit === 'Мбит/с' ? '' : d.unit) };
 }
 
-// ---------- остров ----------
-let islT;
+// ---------- короткие сообщения (подсказка внизу экрана) ----------
+// Внутри приложения острова нет: он живёт только поверх других приложений (системный остров).
+let toastT;
 function island(text, ms = 2600) {
-  const el = $('#island'); $('#islText').textContent = text; el.classList.add('wide');
-  clearTimeout(islT); islT = setTimeout(() => { el.classList.remove('wide'); islandIdle(); }, ms);
-}
-function islandIdle() {
-  $('#island').classList.toggle('on', L.online);
-  if (!$('#island').classList.contains('wide')) $('#islText').textContent = L.online ? L.host + ' в сети' : L.paired ? 'Ищу компьютер…' : 'Не подключено';
+  const el = $('#toast'); if (!el || !text) return;
+  el.textContent = text;
+  el.classList.toggle('low', $('#dock').classList.contains('hide') || document.documentElement.classList.contains('locked'));
+  el.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), Math.max(ms, 1800 + text.length * 45));
 }
 
 // ---------- панель снизу ----------
@@ -110,12 +110,13 @@ function go(v) {
 }
 let lastView = null;
 function render() {
-  if (!L.online && ['home', 'files', 'remote'].includes(L.view)) L.view = 'setup';
-  if (L.online && L.view === 'setup') L.view = 'home';
+  // связь пропала — экран подключения; вернулась — тот же раздел, где были (например, «Пульт» с ходом перезагрузки)
+  if (!L.online && ['home', 'files', 'remote', 'design'].includes(L.view)) { L.was = L.view; L.view = 'setup'; }
+  if (L.online && L.view === 'setup') { L.view = L.was || 'home'; L.was = null; }
   const html = { setup: vSetup, home: vHome, files: vFiles, remote: vRemote, design: vDesign, code: vCode }[L.view]();
   const anim = lastView !== L.view; lastView = L.view;   // анимация появления — только при смене раздела
   $('#app').innerHTML = `<div class="view" style="${anim ? '' : 'animation:none'}">${html}</div>`;
-  dock(); islandIdle(); live(true);
+  dock(); live(true);
 }
 
 function groups(list) {
@@ -184,8 +185,8 @@ function ring(k, i) {
 const UPD = { ver: null, apk: null, p: null, err: '' };
 function updCard() {
   if (!UPD.ver) return '';
-  const busy = UPD.p != null && UPD.p < 1;
-  return `<button class="navcard spring press" data-act="upd" ${busy ? 'disabled' : ''} style="box-shadow:inset 0 0 0 1.5px var(--acc)"><span class="fic">${svg('M12 4v12M6 10l6 6 6-6M5 20h14')}</span><span style="flex:1"><b style="display:block;font-size:15px">Доступен Phenix ${esc(UPD.ver)}</b><span class="hint" style="margin:0">${UPD.err ? esc(UPD.err) : busy ? 'Загружаю — ' + Math.round(UPD.p * 100) + '%' : UPD.p === 1 ? 'Нажмите «Обновить» в окне Android' : 'Нажмите, чтобы обновить. Настройки и подключение сохранятся'}</span></span></button>`;
+  const busy = UPD.p != null && UPD.p < 1 && !UPD.err;
+  return `<button class="navcard spring press" data-act="upd" ${busy ? 'disabled' : ''} style="box-shadow:inset 0 0 0 1.5px var(--acc)"><span class="fic">${svg('M12 4v12M6 10l6 6 6-6M5 20h14')}</span><span style="flex:1"><b style="display:block;font-size:15px">Доступен Phenix ${esc(UPD.ver)}</b><span class="hint" style="margin:0">${UPD.err ? esc(UPD.err) : busy ? 'Загружаю — ' + Math.round(UPD.p * 100) + '%' : UPD.p === 1 ? 'Устанавливаю… Если Android спросит — нажмите «Обновить»' : 'Нажмите — Phenix скачает и установит обновление. Настройки и подключение сохранятся'}</span></span></button>`;
 }
 function vHome() {
   const b = MET[S.big];
@@ -204,7 +205,7 @@ function vHome() {
 function vFiles() {
   return `<h1>Файлы</h1>
   <button class="btn pri spring press" data-act="file">Отправить файл на компьютер</button>
-  <div class="card" style="padding:6px 18px">${L.files.length ? L.files.slice(0, 30).map((f, i) => `<button class="file" data-open="${i}"><span class="fic">${svg(I.doc, 20)}</span><span style="flex:1;min-width:0"><b style="display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</b><span class="hint" style="margin:0">${(f.size / 1024 / 1024).toFixed(1).replace('.', ',')} МБ, ${f.from}</span></span></button>`).join('') : '<p class="hint" style="padding:12px 0">Здесь появятся файлы с компьютера. Положите файл в папку Phenix/outbox на ПК.</p>'}</div>
+  <div class="card" style="padding:6px 18px">${L.files.length ? L.files.slice(0, 30).map((f, i) => `<button class="file" data-open="${i}"><span class="fic">${svg(I.doc, 20)}</span><span style="flex:1;min-width:0"><b style="display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</b><span class="hint" style="margin:0">${(f.size / 1024 / 1024).toFixed(1).replace('.', ',')} МБ, ${f.from}</span></span></button>`).join('') : '<p class="hint" style="padding:12px 0">Здесь появятся файлы с компьютера. Отправьте файл из окна Phenix на ПК — кнопка «Отправить файл» или перетащите его в окно.</p>'}</div>
   <div class="label">Буфер обмена</div>
   <div class="card" style="display:flex;flex-direction:column;gap:10px"><textarea id="clipText" placeholder="Текст синхронизируется в обе стороны">${esc(L.clip || '')}</textarea><button class="btn spring press" data-act="clipSend" style="background:var(--chip)">Отправить на ПК</button></div>`;
 }
@@ -243,7 +244,7 @@ function vRemote() {
 
 function vDesign() {
   const I_ = L.isl, M = I_.mode || (I_.on === false ? 'off' : 'auto'), on = M !== 'off';
-  const ownNote = I_.own ? (I_.allowed ? (I_.above ? 'остров Phenix поверх всех приложений и строки состояния' : 'остров Phenix поверх всех приложений (над строкой состояния — с «Управлением Phenix» в «Пульте»)') : 'остров Phenix ждёт разрешения «Поверх других приложений»') : '';
+  const ownNote = I_.own ? (I_.allowed ? 'капсула Phenix у камеры' : 'капсуле Phenix нужно разрешение «Поверх других приложений»') : '';
   const now = !on ? 'Остров выключен' : 'Сейчас: ' + [I_.sys ? 'системный остров HyperOS' : '', ownNote].filter(Boolean).join(' + ');
   const MODES = [['auto', 'Авто'], ['system', 'HyperOS'], ['own', 'Phenix'], ['both', 'Оба'], ['off', 'Выкл']];
   return `<h1>Дизайн</h1>
@@ -253,7 +254,7 @@ function vDesign() {
    <div class="chips">${MODES.map(([v, n]) => `<button class="chip spring press ${M === v ? 'sel' : ''}" data-act="islm" data-v="${v}">${n}</button>`).join('')}</div>
    ${I_.sys && I_.notif === false ? `<button class="navcard spring press" data-act="notiffix" style="background:rgba(255,90,95,.14);box-shadow:inset 0 0 0 1.5px var(--red)"><span class="fic" style="background:rgba(255,90,95,.2);color:var(--red)">${svg('M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0')}</span><span><b style="display:block">Уведомления Phenix выключены</b><span class="hint" style="margin:0">Без них остров HyperOS не появится. Нажмите, чтобы включить</span></span></button>` : ''}
    <div class="chips"><button class="chip spring press" data-act="isledit">Изменить остров</button><button class="chip spring press" data-act="islbtns">Изменить кнопки</button></div>
-   <span class="hint" style="margin:0">«HyperOS» — системный Суперостров Xiaomi HyperOS 3, «Phenix» — своя капсула вокруг камеры на любом телефоне, «Авто» — системный, если Xiaomi его разрешает, иначе свой.${I_.hyper ? '<br>' + I_.hyper : ''}</span>
+   <span class="hint" style="margin:0">Остров показывает события компьютера, когда вы в других приложениях. Внутри Phenix его нет. «Авто» — подходящий для вашего телефона, «HyperOS» — системный остров Xiaomi, «Phenix» — капсула у камеры на любом телефоне.${I_.hyper ? '<br>' + I_.hyper : ''}</span>
   </div>
   ${designGroups(true)}
   <button class="navcard spring press" data-act="sbedit"><span class="fic">${svg(I.standby)}</span><span style="flex:1"><b style="display:block">Изменить StandBy</b><span class="hint" style="margin:0">Шаблоны, виджеты, цвета, фото, защита от выгорания</span></span></button>
@@ -447,7 +448,7 @@ window.phenix = {
       if (d.json) L.m = JSON.parse(d.json);
       if (L.online) { L.paired = true; L.notPaired = false; }
       if (was !== L.online) { render(); island(L.online ? L.host + ' на связи' : 'Компьютер отключился'); }
-      else live(); islandIdle();
+      else live();
       Standby.update && Standby.update(L);
     }
     else if (type === 'paired') { L.paired = true; L.notPaired = false; render(); }

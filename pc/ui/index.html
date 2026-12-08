@@ -72,10 +72,9 @@ aside .in{width:340px;height:100%;overflow:auto;padding:40px 28px 120px;display:
 .ist.sel.clock .cap{animation-name:capPulseR}
 @keyframes capPulse{0%,55%,100%{width:28px;height:8px}20%,40%{width:46px;height:11px}}
 @keyframes capPulseR{0%,55%,100%{width:20px;height:5px}20%,40%{width:34px;height:5px}}
-#toast{position:fixed;top:12px;left:calc((100% - var(--pw, 0px)) / 2);z-index:40;transform:translateX(-50%);background:#000;color:#F5F5F7;height:34px;min-width:140px;border-radius:17px;padding:0 16px;font-size:13px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:10px;white-space:nowrap;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 10px 30px rgba(0,0,0,.3);cursor:pointer;transition:min-width .55s cubic-bezier(.34,1.56,.64,1),height .45s cubic-bezier(.34,1.4,.64,1),border-radius .45s,padding .45s,font-size .3s,left .5s cubic-bezier(.34,1.2,.64,1)}
-#toast.on{min-width:320px;height:48px;border-radius:24px;padding:0 22px;font-size:14px}
-#toast i{width:8px;height:8px;border-radius:50%;background:var(--red);flex:none;transition:background .4s}
-#toast.ok i{background:var(--acc)}
+/* сообщения — подсказка внизу над панелью разделов (капсула-остров в окне убрана, остров есть только поверх других окон) */
+#toast{position:fixed;bottom:110px;left:calc((100% - var(--pw, 0px)) / 2);z-index:60;transform:translate(-50%,12px);max-width:560px;padding:12px 20px;border-radius:16px;background:var(--text);color:var(--bg);font-size:14px;font-weight:500;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .25s,transform .3s cubic-bezier(.34,1.4,.64,1),left .5s cubic-bezier(.34,1.2,.64,1)}
+#toast.on{opacity:1;transform:translate(-50%,0)}
 #scrim{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .3s}
 #scrim.on{opacity:1;pointer-events:auto}
 #modal{position:fixed;left:50%;top:50%;z-index:31;width:560px;background:var(--card);border-radius:30px;padding:26px;transform:translate(-50%,-50%) scale(.92);opacity:0;pointer-events:none;transition:transform .45s cubic-bezier(.34,1.4,.64,1),opacity .25s}
@@ -100,7 +99,7 @@ aside .in{width:340px;height:100%;overflow:auto;padding:40px 28px 120px;display:
 </style>
 </head>
 <body>
-<div id="toast" role="status"><i></i><span id="toastT"></span></div>
+<div id="toast" role="status" aria-live="polite"><span id="toastT"></span></div>
 <div id="wrap"><main id="main"></main><aside id="panel"><div class="in" id="panelIn"></div></aside></div>
 <nav id="dock" aria-label="Разделы"></nav>
 <div id="drop" aria-hidden="true"><div class="di"></div><b>Отпустите — отправлю на телефон</b><span id="dropSub"></span></div>
@@ -146,12 +145,8 @@ function applyTheme() {
   r.setProperty('--acc', S.accent); r.setProperty('--accSoft', hexA(S.accent, .18)); r.setProperty('--r', S.radius + 'px');
 }
 let toastT;
-function islandIdle() {
-  const t = $('#toast'); t.classList.toggle('ok', L.online);
-  if (t.classList.contains('on')) return;
-  $('#toastT').textContent = L.online ? `${L.phone.model || 'Телефон'}${L.phone.bat != null ? ' · ' + L.phone.bat + '%' : ''}` : 'Телефон не подключён';
-}
-function toast(t, ms = 2600) { $('#toastT').textContent = t; $('#toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => { $('#toast').classList.remove('on'); islandIdle(); }, ms); }
+function islandIdle() {}   // капсулы в окне больше нет — состояние телефона видно на главной
+function toast(t, ms = 2600) { if (!t) return; $('#toastT').textContent = t; $('#toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('#toast').classList.remove('on'), Math.max(ms, 1800 + t.length * 45)); }
 
 function dock() {
   const d = $('#dock'), panelW = S.panel ? 340 : 0;
@@ -190,7 +185,7 @@ const ringHTML = (k, i) => { const e = k === 'none', v = e ? null : val(k);
 function updBanner() {
   const U = L.upd; if (!U || !U.new) return '';
   return `<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:14px;box-shadow:inset 0 0 0 1.5px var(--acc)"><span class="fic" style="width:48px;height:48px;border-radius:50%">${svg('M12 4v12M6 10l6 6 6-6M5 20h14', 24)}</span>
-   <div style="flex:1"><b style="font-size:16px">Доступен Phenix ${esc(U.new)}</b><p class="hint" style="margin:2px 0 0">${U.busy ? 'Загружаю' + (L.updP != null ? ' — ' + Math.round(L.updP * 100) + '%.' : '…') + ' Потом Windows спросит разрешение, и Phenix обновится сам.' : U.err ? esc(U.err) : 'У вас ' + esc(U.cur) + '. Обновление скачается с GitHub, подключённые телефоны и настройки сохранятся.'}</p></div>
+   <div style="flex:1"><b style="font-size:16px">Доступен Phenix ${esc(U.new)}</b><p class="hint" style="margin:2px 0 0">${U.busy ? 'Загружаю' + (L.updP != null ? ' — ' + Math.round(L.updP * 100) + '%.' : '…') + ' Потом Phenix установит обновление и перезапустится сам.' : U.err ? esc(U.err) : 'У вас ' + esc(U.cur) + '. Обновление скачается с GitHub, подключённые телефоны и настройки сохранятся.'}</p></div>
    <button class="btn pri spring press" data-act="update" ${U.busy ? 'disabled' : ''}>${U.busy ? 'Загрузка…' : 'Обновить'}</button></div>`;
 }
 function vHome() {
@@ -363,7 +358,6 @@ document.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.prev
 document.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
 document.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; if (--dragN <= 0) { dragN = 0; dropUi(false); } });
 document.addEventListener('drop', (e) => { dragN = 0; dropUi(false); if (hasFiles(e)) e.preventDefault(); });
-$('#toast').addEventListener('click', () => { L.view = 'phone'; render(); });
 // нажатия по экрану телефона → касания на телефоне
 document.addEventListener('mouseup', (e) => {
   const img = e.target.closest('#mirror'); if (!img) return;

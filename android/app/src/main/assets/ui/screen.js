@@ -56,7 +56,7 @@ const PcScreen = (() => {
     open(c) {
       if (open) return; ctx = c; open = true; seq = -1;
       N().orient('landscape'); N().keepOn(true); N().screen(true);
-      document.getElementById('dock').classList.add('hide'); document.getElementById('island').style.display = 'none';
+      document.getElementById('dock').classList.add('hide');
       root = document.createElement('div');
       root.style.cssText = 'position:fixed;inset:0;z-index:86;background:#000;display:flex;flex-direction:column;animation:in .35s both';
       root.innerHTML = `<div style="flex:1;min-height:0;position:relative">
@@ -90,7 +90,7 @@ const PcScreen = (() => {
     close() {
       if (!open) return; open = false; clearTimeout(timer);
       N().screen(false); N().keepOn(false);
-      root.remove(); root = null; document.getElementById('island').style.display = ''; ctx.back();
+      root.remove(); root = null; ctx.back();
     },
     isOpen: () => open
   };
