@@ -54,6 +54,7 @@ jobs:
             ]
           )
           "@ | Set-Content -Encoding utf8 version_info.txt
+          "VERSION = '$v'" | Set-Content -Encoding utf8 pc/version.py   # программа знает свою версию — для обновлений
       - name: Phenix-PC.exe
         run: >
           pyinstaller pc/agent.py --onefile --noconsole --name Phenix-PC --distpath dist --version-file version_info.txt
@@ -99,7 +100,9 @@ jobs:
         env:
           PHENIX_KS_PASS: ${{ secrets.PHENIX_KS_PASS }}
         run: |
-          gradle assembleRelease --no-daemon
+          v="${{ github.ref_type == 'tag' && github.ref_name || format('1.0.{0}', github.run_number) }}"; v="${v#v}"
+          IFS=. read -r a b c <<< "$v"; code=$(( a * 1000000 + b * 1000 + ${c:-0} ))
+          gradle assembleRelease --no-daemon -PvName="$v" -PvCode="$code"
           cp app/build/outputs/apk/release/app-release.apk ../Phenix.apk
       - uses: actions/upload-artifact@v4
         with: { name: Phenix-apk, path: Phenix.apk }
@@ -111,6 +114,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { merge-multiple: true }
+      # latest.json — по нему Phenix на ПК и телефоне узнаёт о новой версии (через CDN GitHub, без лимитов API)
+      - name: latest.json
+        run: |
+          v="${{ github.ref_type == 'tag' && github.ref_name || format('v1.0.{0}', github.run_number) }}"
+          base="https://github.com/${{ github.repository }}/releases/download/$v"
+          f() { echo "{\"url\":\"$base/$1\",\"size\":$(stat -c %s "$1"),\"sha256\":\"$(sha256sum "$1" | cut -d' ' -f1)\"}"; }
+          echo "{\"version\":\"${v#v}\",\"setup\":$(f Phenix-Setup.exe),\"apk\":$(f Phenix.apk)}" > latest.json
+          cat latest.json
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v1.0.{0}', github.run_number) }}
@@ -122,3 +133,4 @@ jobs:
           files: |
             Phenix-Setup.exe
             Phenix.apk
+            latest.json

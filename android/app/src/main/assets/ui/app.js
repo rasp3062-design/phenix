@@ -180,9 +180,16 @@ function ring(k, i) {
     <span class="in">${svg(empty ? I.none : MET[k].icon, 32, 1.6)}${empty ? '' : `<span class="v" data-txt="${k}">—</span>`}</span></button>
     <div class="ringLbl">${empty ? 'Добавить' : MET[k].name}</div></div>`;
 }
+// облачное обновление приложения: карточка, когда на GitHub есть новая версия
+const UPD = { ver: null, apk: null, p: null, err: '' };
+function updCard() {
+  if (!UPD.ver) return '';
+  const busy = UPD.p != null && UPD.p < 1;
+  return `<button class="navcard spring press" data-act="upd" ${busy ? 'disabled' : ''} style="box-shadow:inset 0 0 0 1.5px var(--acc)"><span class="fic">${svg('M12 4v12M6 10l6 6 6-6M5 20h14')}</span><span style="flex:1"><b style="display:block;font-size:15px">Доступен Phenix ${esc(UPD.ver)}</b><span class="hint" style="margin:0">${UPD.err ? esc(UPD.err) : busy ? 'Загружаю — ' + Math.round(UPD.p * 100) + '%' : UPD.p === 1 ? 'Нажмите «Обновить» в окне Android' : 'Нажмите, чтобы обновить. Настройки и подключение сохранятся'}</span></span></button>`;
+}
 function vHome() {
   const b = MET[S.big];
-  return `<h1>${esc(L.host)}</h1><div class="status"><span class="dot"></span>В сети, канал зашифрован</div>
+  return `<h1>${esc(L.host)}</h1><div class="status"><span class="dot"></span>В сети, канал зашифрован</div>${updCard()}
   ${S.layout !== 'big' ? `<div class="card grid2" style="gap:14px 18px">${S.slots.map(ring).join('')}</div>` : ''}
   ${S.layout !== 'grid' ? `<button class="card big spring press" data-act="pickbig" aria-label="Сменить показатель большого виджета">
      <span class="ico">${svg(b.icon, 32, 1.6)}</span><span class="nm">${b.name}</span>
@@ -253,6 +260,7 @@ function vDesign() {
   <button class="navcard spring press" data-act="standby"><span class="fic">${svg(I.standby)}</span><span><b style="display:block">Открыть StandBy</b><span class="hint" style="margin:0">Включается и сам на зарядке, если повернуть телефон</span></span></button>
   <button class="navcard spring press" data-act="code"><span class="fic">${svg(I.qr)}</span><span><b style="display:block">Подключить по коду</b><span class="hint" style="margin:0">6 цифр с экрана Phenix на компьютере</span></span></button>
   <button class="navcard spring press" data-act="pair"><span class="fic">${svg(I.qr)}</span><span><b style="display:block">Подключить другой компьютер</b><span class="hint" style="margin:0">Сканировать новый QR-код</span></span></button>
+  ${updCard()}<button class="navcard spring press" data-act="updcheck"><span class="fic">${svg('M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7')}</span><span><b style="display:block">Проверить обновления</b><span class="hint" style="margin:0">Сейчас Phenix ${esc(N.appVersion ? N.appVersion() : '')}</span></span></button>
   <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub)">Сбросить оформление</button>`;
 }
 
@@ -398,6 +406,8 @@ document.addEventListener('click', (e) => {
   else if (a === 'access') { if (L.media.access) island('Управление уже включено'); else accessGuide(); }
   else if (a === 'acc1') N.appInfo();
   else if (a === 'acc2') { closeSheet(); N.accessOpen(); }
+  else if (a === 'upd') { if (UPD.apk && N.updateApk) { UPD.p = 0; UPD.err = ''; render(); N.updateApk(JSON.stringify(UPD.apk)); } }
+  else if (a === 'updcheck') { if (N.updateCheck) { UPD.err = ''; UPD.asked = true; N.updateCheck(); island('Проверяю обновления…'); } }
   else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); island('Оформление сброшено'); }
 });
 $('#scrim').addEventListener('click', closeSheet);
@@ -423,6 +433,14 @@ function send(a) {
 const ctx = { N, S: () => S, L, island, vib, svg, I, esc, hexA, back: () => { N.orient('user'); render(); } };
 window.phenix = {
   emit(type, d) {
+    if (type === 'update') {   // от GitHub или от компьютера
+      const vt = (v) => String(v || '0').replace(/^v/, '').split('.').map((x) => +x || 0), cur = vt(N.appVersion ? N.appVersion() : '0.0.0');
+      const newer = (v) => { const t = vt(v); if (cur.slice(0, 3).every((x) => !x)) return false; for (let i = 0; i < 3; i++) if ((t[i] || 0) !== (cur[i] || 0)) return (t[i] || 0) > (cur[i] || 0); return false; };
+      if (d.ver && d.apk && newer(d.ver)) { const was = UPD.ver; Object.assign(UPD, { ver: d.ver, apk: d.apk }); if (!was) island('Доступен Phenix ' + d.ver); }
+      else if (UPD.asked) island(d.err || 'У вас последняя версия');
+      UPD.asked = false; render(); return;
+    }
+    if (type === 'update_prog') { if (d.err) { UPD.err = d.err; UPD.p = null; } else UPD.p = d.p; if (L.view === 'home' || L.view === 'design') render(); return; }
     if (type === 'init') { L.paired = d.paired; L.online = d.online; if (d.host) L.host = d.host; render(); }
     else if (type === 'status') {
       const was = L.online; L.online = !!d.online; if (d.host) L.host = d.host;
@@ -480,3 +498,4 @@ function autoStandby() {
 addEventListener('resize', autoStandby);
 
 applyTheme(); render(); N.ready();
+setTimeout(() => N.updateCheck && N.updateCheck(), 4000);   // облачное обновление: проверка при запуске

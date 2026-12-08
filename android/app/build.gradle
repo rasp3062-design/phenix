@@ -9,8 +9,9 @@ android {
         applicationId "app.phenix"
         minSdk 33
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        // версия из тега сборки (CI передаёт -PvName=1.0.26 -PvCode=1000026); по ней телефон узнаёт об обновлениях
+        versionCode((project.findProperty("vCode") ?: "1") as int)
+        versionName((project.findProperty("vName") ?: "0.0.0") as String)
     }
     buildFeatures { viewBinding true }
     // Подпись: если в GitHub заданы секреты с ключом — подписываем им, иначе отладочным ключом (APK всё равно ставится)

@@ -140,7 +140,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent); intent.getStringExtra("req")?.let { startMedia(it) }
         intent.getStringExtra("open")?.let { emit("open", JSONObject().put("view", it)) }
     }
-    override fun onResume() { super.onResume(); Remote.visible = true; emitMedia(); islandState(); Island.refresh(this) }
+    override fun onResume() { super.onResume(); Remote.visible = true; emitMedia(); islandState(); Island.refresh(this); Updater.resume(this) }
     override fun onPause() { Remote.visible = false; Island.refresh(this); super.onPause() }
     private fun islandState() = Thread {   // проверка HyperOS ходит в системный провайдер — не в главном потоке
         val m = Island.mode(this)
@@ -356,6 +356,17 @@ class MainActivity : AppCompatActivity() {
             }.start()
         }
         @JavascriptInterface fun islandState() = this@MainActivity.islandState()
+        @JavascriptInterface fun appVersion(): String = Updater.current(this@MainActivity)
+        @JavascriptInterface fun updateCheck() { Thread {
+            val r = runCatching { Updater.check(this@MainActivity) }
+            emit("update", r.getOrNull()?.let { JSONObject().put("ver", it.optString("version")).put("apk", it.getJSONObject("apk")) }
+                ?: JSONObject().put("none", true).put("err", r.exceptionOrNull()?.let { "Нет связи с GitHub" } ?: ""))
+        }.start() }
+        @JavascriptInterface fun updateApk(apk: String) { Thread {
+            runCatching { Updater.install(this@MainActivity, JSONObject(apk)) { p -> emit("update_prog", JSONObject().put("p", p.toDouble())) } }
+                .onFailure { emit("update_prog", JSONObject().put("err", it.message ?: "не получилось")) }
+                .onSuccess { emit("update_prog", JSONObject().put("p", 1.0).put("done", true)) }
+        }.start() }
         @JavascriptInterface fun islandCfg(): String = IslandCfg.json(this@MainActivity).toString()
         @JavascriptInterface fun islandCfgSet(json: String) { IslandCfg.save(this@MainActivity, json); Island.reconfigure(this@MainActivity) }
         @JavascriptInterface fun notifFix() = runOnUiThread { fixNotifications() }

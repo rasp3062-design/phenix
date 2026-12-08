@@ -24,6 +24,7 @@ from zeroconf.asyncio import AsyncZeroconf
 from camera import PhenixCamera
 from media import Mixer, Screen, handle_input
 from window import Window
+import updater
 
 PORT = 47800
 # Сервер для связи через интернет. Порядок: переменная SYNC_SERVER → ~/.phenix/config.json → встроенный адрес.
@@ -169,6 +170,8 @@ class App:
         self.send_json({"t": "audio_devs", **d})   # телефон тоже видит новый выбор
         return d
     def relay_get(self): return {"url": RELAY, "online": RELAY_UP[0]}
+    def update_state(self): return UPD.state()
+    def update_install(self): return UPD.install()
     def relay_set(self, url):
         """Адрес сервера для связи вне дома (wss://…). Пустой — только домашняя сеть. Телефоны узнают адрес сами при следующей связи."""
         global RELAY
@@ -197,6 +200,7 @@ class App:
 
 
 APP = App()
+UPD = updater.Updater(APP)
 RECENT = OrderedDict()  # id команды -> последний ответ (телефон повторяет команду, пока не получит ответ)
 
 # ---------- транспорты ----------
@@ -345,6 +349,7 @@ async def serve(sess):
 async def _serve(sess):
     last = {"clip": paste()}
     await sess.send(b"J", J({"t": "hello", "host": platform.node(), "boot": psutil.boot_time(), "relay": RELAY, "rt": RTOKEN}))   # адрес сервера для связи вне дома
+    if UPD.info: await sess.send(b"J", J({"t": "update", "ver": UPD.info["version"], "apk": UPD.info.get("apk")}))   # телефону тоже есть обновление
     p = ST.get("pending")
     if p and psutil.boot_time() > p["boot"] + 1:  # мы уже после перезагрузки: сообщаем, что команда выполнена
         await sess.send(b"J", J({"t": "ack", "id": p["id"], "a": p["a"], "stage": "done"}))
@@ -671,6 +676,7 @@ def gui(hidden):
     from PIL import Image
     from window import brand_process; brand_process()     # до первого окна и значка у часов
     threading.Thread(target=lambda: asyncio.run(main()), daemon=True).start()
+    UPD.start()   # облачные обновления: проверка при запуске и раз в 6 часов
     def title():
         return "Phenix — телефон на связи" if LINKS else "Phenix — ждёт телефон"
     icon = pystray.Icon("Phenix", Image.open(resource("phenix.ico")), title(), pystray.Menu(
@@ -681,6 +687,7 @@ def gui(hidden):
             for st, name in (("float", "Капсула под краем экрана"), ("notch", "Вырез сверху, как камера"), ("clock", "У часов на панели задач"))] + [
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Показывать остров", lambda: APP.ui.island_set_mode("off" if APP.ui.island_wanted() else "phenix"), checked=lambda _: APP.ui.island_wanted())])),
+        pystray.MenuItem(lambda _: f"Обновить до {UPD.info['version']}" if UPD.info else "Проверить обновления", lambda: UPD.install()),
         pystray.MenuItem("Открыть папку Phenix", lambda: os.startfile(ROOT) if OS == "Windows" else None),
         pystray.MenuItem("Журнал", lambda: os.startfile(D / "agent.log") if OS == "Windows" else None),
         pystray.MenuItem("Выход", lambda i: (i.stop(), MIX.release(), os._exit(0))),

@@ -186,9 +186,16 @@ const ringHTML = (k, i) => { const e = k === 'none', v = e ? null : val(k);
    <circle data-arc="${k}" cx="50" cy="50" r="43" fill="none" stroke="${isBad(k, v) ? 'var(--red)' : 'var(--acc)'}" stroke-width="6" stroke-linecap="round" stroke-dasharray="270.2" stroke-dashoffset="${270.2 * (1 - Math.min(1, (v || 0) / 100))}" transform="rotate(-90 50 50)" style="transition:stroke-dashoffset .9s cubic-bezier(.22,1,.36,1),stroke .4s;opacity:${e ? 0 : 1}"/></svg>
    <span class="in">${svg(e ? I.none : MET[k].icon, 34)}${e ? '' : `<span class="v" data-num="${k}">${v == null ? '—' : v + MET[k].unit}</span>`}</span></span><span style="font-size:13px;text-align:center">${e ? 'Добавить' : MET[k].name}</span></button>`; };
 
+// облачное обновление: баннер на главной, когда на GitHub есть новая версия
+function updBanner() {
+  const U = L.upd; if (!U || !U.new) return '';
+  return `<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:14px;box-shadow:inset 0 0 0 1.5px var(--acc)"><span class="fic" style="width:48px;height:48px;border-radius:50%">${svg('M12 4v12M6 10l6 6 6-6M5 20h14', 24)}</span>
+   <div style="flex:1"><b style="font-size:16px">Доступен Phenix ${esc(U.new)}</b><p class="hint" style="margin:2px 0 0">${U.busy ? 'Загружаю' + (L.updP != null ? ' — ' + Math.round(L.updP * 100) + '%.' : '…') + ' Потом Windows спросит разрешение, и Phenix обновится сам.' : U.err ? esc(U.err) : 'У вас ' + esc(U.cur) + '. Обновление скачается с GitHub, подключённые телефоны и настройки сохранятся.'}</p></div>
+   <button class="btn pri spring press" data-act="update" ${U.busy ? 'disabled' : ''}>${U.busy ? 'Загрузка…' : 'Обновить'}</button></div>`;
+}
 function vHome() {
   const b = MET[S.big], bv = val(S.big), both = S.layout === 'both';
-  return `${head('Мой телефон')}<p class="hint">Нажмите на виджет, чтобы выбрать показатель</p>
+  return `${head('Мой телефон')}${updBanner()}<p class="hint">Нажмите на виджет, чтобы выбрать показатель</p>
   <div class="grid">${S.layout !== 'big' ? `<div class="card rings" style="grid-column:span ${both ? 8 : 12}">${S.slots.map(ringHTML).join('')}</div>` : ''}
    ${S.layout !== 'grid' ? `<button class="card big spring press" data-act="pickbig" style="grid-column:span ${both ? 4 : 12};text-align:left"><span class="ico">${svg(b.icon, 34)}</span><span style="position:absolute;top:28px;left:28px;font-size:14px;color:var(--sub)">${b.name}</span>
     <span style="display:flex;align-items:baseline;gap:8px"><span class="num" id="bigNum" style="color:${isBad(S.big, bv) ? 'var(--red)' : ''}">${bv == null ? '—' : bv}</span><span style="font-size:34px">${b.unit}</span></span><span id="bigSub" style="font-size:17px;color:var(--sub);margin-top:8px">${b.sub(bv)}</span></button>` : ''}</div>
@@ -253,6 +260,7 @@ function panel() {
     <div style="display:flex;gap:8px"><input id="relayUrl" value="${esc((L.relay && L.relay.url) || '')}" placeholder="wss://адрес-вашего-сервера" spellcheck="false" style="flex:1;min-width:0;height:46px;border:0;outline:none;border-radius:14px;background:var(--chip);color:var(--text);padding:0 14px;font:500 14px inherit">
      <button class="btn pri spring press" data-act="relay" style="flex:none">Сохранить</button></div>
     <p class="hint" style="margin:0">${!L.relay || !L.relay.url ? 'Сейчас телефон видит компьютер только в одной сети Wi‑Fi. Впишите адрес сервера Phenix (папка server в проекте) — и связь будет работать из любого места, через мобильный интернет.' : L.relay.online ? 'Сервер на связи: телефон найдёт компьютер из любого места.' : 'Подключаюсь к серверу…'} Телефоны узнают адрес сами при следующем подключении дома.</p></div>
+   <button class="btn spring press" data-act="update" style="text-align:left">${L.upd && L.upd.new ? 'Обновить до ' + esc(L.upd.new) : 'Проверить обновления'}<span style="font-weight:400;color:var(--sub)"> · сейчас ${esc((L.upd && L.upd.cur) || '')}</span></button>
    <button class="btn spring press" data-act="forget" style="text-align:left;color:var(--red)">Забыть все телефоны</button>
    <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub);text-align:left">Сбросить оформление</button>`;
 }
@@ -330,6 +338,7 @@ document.addEventListener('click', async (e) => {
   if (a === 'pickbig') picker('big');
   else if (a === 'pair') showPair(await call('pair'));
   else if (a === 'pairclose') closeModal();
+  else if (a === 'update') { L.upd = await call('update_install') || L.upd; render(); if (L.upd && !L.upd.new && !L.upd.busy) toast(L.upd.err || 'У вас последняя версия'); }
   else if (a === 'relay') { const r = await call('relay_set', $('#relayUrl').value); if (r && r.err) return toast(r.err); L.relay = r; render(); toast(r && r.url ? 'Адрес сервера сохранён' : 'Только домашняя сеть'); setTimeout(async () => { L.relay = await call('relay_get') || L.relay; render(); }, 4000); }
   else if (a === 'forget') { if (confirm('Забыть все подключённые телефоны? Подключить их снова можно будет по QR или коду.')) showPair(await call('forget_phones')); }
   else if (a === 'isl') { L.island = t.dataset.v; call('island_mode', L.island); panel(); toast({ phenix: 'Остров Phenix включён', windows: 'События — в уведомлениях Windows', both: 'Остров и уведомления Windows', off: 'Остров выключен' }[L.island]); }
@@ -379,6 +388,8 @@ window.phenix = {
     else if (type === 'island_style') { L.istyle = d.style; panel(); }
     else if (type === 'island_mode') { L.island = d.mode; panel(); }
     else if (type === 'audio') { L.audio = d; if (L.view === 'phone') render(); }
+    else if (type === 'update') { L.upd = d; L.updP = null; if (L.view === 'home') render(); }
+    else if (type === 'update_prog') { L.updP = d.p; if (L.upd) L.upd.busy = true; if (L.view === 'home') render(); }
     else if (type === 'paired') { if (pairOpen) closeModal(); toast('Телефон подключён'); }
   }
 };
@@ -392,7 +403,7 @@ document.addEventListener('load', (e) => {
 // громкость голоса для других: подпись сразу, сохранение — когда отпустили ползунок
 document.addEventListener('input', (e) => { if (e.target.matches('[data-again]')) { const v = $('[data-again-v]'); if (v) v.textContent = e.target.value + '%'; } });
 document.addEventListener('change', async (e) => { if (e.target.matches('[data-again]')) { L.audio = await call('audio_set', null, null, +e.target.value) || L.audio; } });
-window.addEventListener('pywebviewready', async () => { call('ready'); call('audio').then((d) => { if (d) L.audio = d; }); const v = await call('island_mode'); if (v) L.island = v; L.relay = await call('relay_get'); const st = await call('island_style'); if (st) L.istyle = st; panel(); });
+window.addEventListener('pywebviewready', async () => { call('ready'); call('audio').then((d) => { if (d) L.audio = d; }); const v = await call('island_mode'); if (v) L.island = v; L.relay = await call('relay_get'); L.upd = await call('update_state'); const st = await call('island_style'); if (st) L.istyle = st; panel(); });
 </script>
 </body>
 </html>

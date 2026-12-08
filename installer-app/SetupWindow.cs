@@ -21,7 +21,7 @@ namespace PhenixSetup
         static void Main(string[] args)
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-            app.Run(new SetupWindow(args.Contains("--uninstall")));
+            app.Run(new SetupWindow(args.Contains("--uninstall"), args.Contains("--update")));
         }
     }
 
@@ -29,11 +29,12 @@ namespace PhenixSetup
     {
         readonly ContentControl host = new ContentControl();
         readonly Engine engine = new Engine();
-        bool busy;
+        bool busy, update;
         EventHandler frame;   // покадровая анимация пламени
 
-        public SetupWindow(bool uninstall)
+        public SetupWindow(bool uninstall, bool update = false)
         {
+            this.update = update && !uninstall;
             Title = uninstall ? "Удаление Phenix" : "Установка Phenix";
             Width = 380; Height = 540; ResizeMode = ResizeMode.NoResize;
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
@@ -74,7 +75,9 @@ namespace PhenixSetup
             };
             Width += 24; Height += 24;
 
-            if (uninstall) ShowUninstall(); else ShowHello();
+            if (uninstall) ShowUninstall();
+            else if (this.update) { engine.KeepCurrent(); Loaded += (_, __) => StartInstall(); }   // облачное обновление: сразу ставим, с прежними настройками
+            else ShowHello();
         }
 
         // ---------- каркас страницы: сверху содержимое, снизу кнопки ----------
@@ -215,6 +218,7 @@ namespace PhenixSetup
             var paired = Engine.PhoneAlreadyPaired();
             var launched = DateTime.Now.AddSeconds(-2);
             try { Engine.StartAgent(); } catch { }
+            if (update && engine.Warnings.Count == 0) { ShowUpdated(); return; }
             ShowDone(paired, launched);
         }
 
@@ -241,6 +245,19 @@ namespace PhenixSetup
             foreach (var w in engine.Warnings) s.Children.Add(Ui.T(w, 12, Ui.Br("#FFC56B"), null, 10));
             if (paired) Show(s, Ui.Button("Закрыть", Close));
             else Show(s, Ui.Button("Подключить телефон", () => ShowQr(launched)), Ui.Link("Закрыть", Close));
+        }
+
+        // ---------- обновление: короткое «готово» и окно закрывается само ----------
+        void ShowUpdated()
+        {
+            var vessel = new Vessel(96); vessel.SetLevel(1, 0);
+            var s = new StackPanel(); s.Children.Add(vessel);
+            var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "";
+            s.Children.Add(Ui.Title("Phenix обновлён до " + ver, 22));
+            s.Children.Add(Ui.T("Phenix уже снова работает, телефон подключится сам.", 13, Ui.Sub, null, 8));
+            Show(s, Ui.Button("Закрыть", Close));
+            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            t.Tick += (_, __) => { t.Stop(); Close(); }; t.Start();
         }
 
         // ---------- 5. QR-код прямо в окне ----------

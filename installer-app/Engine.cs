@@ -28,6 +28,15 @@ namespace PhenixSetup
         public bool MoveLocked;
         public readonly List<string> Warnings = new List<string>();
 
+        /// <summary>Обновление: те же компоненты, что уже стоят. Драйвер микрофона не трогаем — он ставится один раз.</summary>
+        public void KeepCurrent()
+        {
+            Camera = File.Exists(Path.Combine(Dir, "drivers", "PhenixCamera64.dll")) || !File.Exists(Exe);
+            Mic = false;
+            AutoStart = Run(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Query /TN Phenix") == 0;
+            DesktopIcon = File.Exists(Desktop);
+        }
+
         public List<(string label, Func<Task> run)> Steps()
         {
             var s = new List<(string, Func<Task>)> { ("Копирую файлы", CopyFiles) };

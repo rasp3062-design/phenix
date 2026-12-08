@@ -226,7 +226,7 @@ class SyncService : Service() {
                     "tap" -> PhenixAccess.tap(m.optDouble("x"), m.optDouble("y"))
                     "nav" -> PhenixAccess.nav(m.optString("k"))
                     "req" -> Remote.request(this, m.optString("what"), m.optBoolean("on"))
-                    "cam", "mic", "pad_err", "pad_has", "audio_devs" -> event(m.optString("t"), m)
+                    "cam", "mic", "pad_err", "pad_has", "audio_devs", "update" -> event(m.optString("t"), m)
                     "clip" -> {
                         val text = m.optString("text")
                         // текст с ПК сразу в буфер телефона

@@ -33,6 +33,8 @@ class Api:
     def pair(self): return self._app.pair_qr()          # QR и код покажет само окно
     def forget_phones(self): return self._app.forget_phones()
     def relay_get(self): return self._app.relay_get()
+    def update_state(self): return self._app.update_state()
+    def update_install(self): return self._app.update_install()
     def relay_set(self, url): return self._app.relay_set(url)
     def audio(self): return self._app.audio()
     def audio_set(self, out=None, mon=None, gain=None, inp=None, mute=None, main=None): return self._app.audio_set(out, mon, gain, inp, mute, main)
