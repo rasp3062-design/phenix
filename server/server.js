@@ -19,15 +19,18 @@ const LIMITS = {
   bytesPerSec: +process.env.ROOM_BYTES_PER_SEC || 2_000_000, // 2 МБ/с на комнату (видео через интернет ограничено)
   maxQueue: 4 << 20,                                         // 4 МБ очереди к одному получателю
 };
-function waitDrain(ws, peer) {
+// Притормозить отправителя, пока комната выше лимита скорости или получатель не успевает.
+// Выбрасывать кадры нельзя: они шифруются по порядку, и один потерянный кадр рвёт связь.
+function hold(ws, peer, r) {
+  if (ws.held) return;
+  ws.held = true; ws.pause();
   const t = setInterval(() => {
-    if (peer.readyState !== 1 || ws.readyState !== 1 || peer.bufferedAmount < LIMITS.maxQueue / 4) {
-      clearInterval(t); ws.paused = false; if (ws.readyState === 1) ws._socket.resume();
-    }
+    const ready = r.busyUntil - Date.now() < 250 && peer.bufferedAmount < LIMITS.maxQueue / 4;
+    if (ws.readyState !== 1 || peer.readyState !== 1 || ready) { clearInterval(t); ws.held = false; ws.alive = true; ws.resume(); }
   }, 50);
 }
 
-const rooms = new Map();   // id → { pc: ws|null, phone: ws|null, bytes, windowStart }
+const rooms = new Map();   // id → { pc: ws|null, phone: ws|null, busyUntil }
 const perIp = new Map();
 let clients = 0;
 
@@ -68,7 +71,7 @@ server.on('upgrade', (req, sock, head) => {
 function join(ws, id, role, ip) {
   clients++; perIp.set(ip, (perIp.get(ip) || 0) + 1);
   let r = rooms.get(id);
-  if (!r) rooms.set(id, (r = { pc: null, phone: null, bytes: 0, windowStart: Date.now() }));
+  if (!r) rooms.set(id, (r = { pc: null, phone: null, busyUntil: 0 }));
   if (r[role]) r[role].close(4000, 'replaced');   // в комнате один ПК и один телефон: новый вытесняет старый
   r[role] = ws;
   const other = role === 'pc' ? 'phone' : 'pc';
@@ -82,15 +85,12 @@ function join(ws, id, role, ip) {
   ws.on('pong', () => (ws.alive = true));
   ws.on('message', (data, binary) => {
     if (!binary) return;                                  // пересылаем только зашифрованные кадры
-    const now = Date.now();
-    if (now - r.windowStart > 1000) { r.windowStart = now; r.bytes = 0; }
-    r.bytes += data.length;
-    if (r.bytes > LIMITS.bytesPerSec) return;              // превышение — кадр отбрасывается
     const peer = r[other];
     if (!peer || peer.readyState !== 1) return;
     peer.send(data, { binary: true });
-    // медленный получатель (слабый мобильный интернет): не копим очередь в памяти сервера — притормаживаем отправителя
-    if (peer.bufferedAmount > LIMITS.maxQueue && !ws.paused) { ws.paused = true; ws._socket.pause(); waitDrain(ws, peer); }
+    const now = Date.now();
+    r.busyUntil = Math.max(r.busyUntil, now) + data.length / LIMITS.bytesPerSec * 1000;   // столько времени «стоят» эти байты
+    if (r.busyUntil - now > 1000 || peer.bufferedAmount > LIMITS.maxQueue) hold(ws, peer, r);
   });
   ws.on('close', () => {
     clients--; const n = (perIp.get(ip) || 1) - 1; n ? perIp.set(ip, n) : perIp.delete(ip);
@@ -100,6 +100,6 @@ function join(ws, id, role, ip) {
 }
 
 // Проверка живости: кто не ответил на ping за 30 с — отключаем
-setInterval(() => wss.clients.forEach((ws) => { if (!ws.alive) return ws.terminate(); ws.alive = false; ws.ping(); }), 30_000);
+setInterval(() => wss.clients.forEach((ws) => { if (ws.held) return; if (!ws.alive) return ws.terminate(); ws.alive = false; ws.ping(); }), 30_000);
 
 server.listen(PORT, () => console.log(`Phenix relay: порт ${PORT}`));

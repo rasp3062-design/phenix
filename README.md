@@ -17,8 +17,16 @@ android/SecureLink.kt — ядро: connect(ctx, identity, pairing) -> Session; 
 
 ## Связь через интернет (сервер с комнатами)
 У каждой пары «телефон + компьютер» своя комната; сервер видит только хеш комнаты и шифротекст.
-Разместить на render.com: New → Blueprint → репозиторий phenix (файл `render.yaml`).
-Потом впишите адрес вида `wss://phenix-relay.onrender.com` в `DEFAULT_RELAY` в `pc/agent.py` и пересоберите.
+Свой сервер — любой VPS с Ubuntu или Debian (порты 80 и 443 открыты), одна команда:
+
+    curl -fsSL https://raw.githubusercontent.com/rasp3062-design/phenix/main/server/install.sh | sudo bash
+
+В конце она покажет адрес `wss://…` — впишите его в Phenix на ПК («Связь вне дома»), телефон узнает его сам.
+Та же команда обновляет сервер. Свой домен: `sudo DOMAIN=relay.example.com bash`.
+
+Для пробы без VPS: render.com → New → Blueprint → этот репозиторий (`render.yaml`). На бесплатном тарифе
+5 ГБ трафика в месяц — хватает на команды и мелкие файлы, но не на экран компьютера.
+Чтобы адрес был у всех сразу, впишите его в `DEFAULT_RELAY` в `pc/agent.py` и выпустите версию.
 
 ## Ключ подписи Android
 Секреты репозитория (Settings → Secrets and variables → Actions):

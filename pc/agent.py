@@ -6,7 +6,7 @@
 Удалённый режим (необязательно): SYNC_SERVER=wss://sync.example.com SYNC_TOKEN=токен-реле
 Защита: Ed25519 (кто есть кто) + X25519 (одноразовые ключи сессии) + HKDF + ChaCha20-Poly1305.
 Реле видит только шифротекст. Локально и через реле действует один и тот же протокол."""
-import asyncio, base64, hashlib, hmac, json, os, platform, secrets, socket, struct, subprocess, sys, time
+import asyncio, base64, hashlib, hmac, json, os, platform, re, secrets, socket, struct, subprocess, sys, time
 from pathlib import Path
 import ctypes, logging, random, shutil, threading
 if sys.stdout is None: sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # .exe без консоли
@@ -32,7 +32,7 @@ DEFAULT_RELAY = ""   # сюда впишем адрес после размещ�
 def _cfg():
     try: return json.loads((Path.home() / ".phenix" / "config.json").read_text())
     except Exception: return {}
-RELAY = (os.environ.get("SYNC_SERVER") or _cfg().get("relay") or DEFAULT_RELAY).rstrip("/")
+RELAY = (os.environ.get("SYNC_SERVER") or _cfg().get("relay", DEFAULT_RELAY) or "").rstrip("/")   # пустой адрес в config.json — «только дома»
 RTOKEN = os.environ.get("SYNC_TOKEN") or _cfg().get("relay_token", "")
 b64, unb = (lambda b: base64.b64encode(b).decode()), base64.b64decode
 pub = lambda k: k.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
@@ -175,8 +175,10 @@ class App:
     def relay_set(self, url):
         """Адрес сервера для связи вне дома (wss://…). Пустой — только домашняя сеть. Телефоны узнают адрес сами при следующей связи."""
         global RELAY
-        url = str(url or "").strip().rstrip("/")
-        if url and not url.startswith(("wss://", "ws://")): return {"err": "Адрес должен начинаться с wss://"}
+        url = re.sub(r"/(health|ws)?$", "", str(url or "").strip())
+        url = re.sub(r"^http(s?)://", r"ws\1://", url, flags=re.I)         # адрес из браузера тоже подходит
+        if url and "://" not in url: url = "wss://" + url
+        if url and not re.fullmatch(r"wss?://[\w.-]+(:\d+)?", url): return {"err": "Не похоже на адрес сервера. Пример: wss://1-2-3-4.sslip.io"}
         cfg = _cfg(); cfg["relay"] = url
         (D / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
         RELAY = url; RELAY_UP[0] = False
@@ -186,6 +188,8 @@ class App:
                 if RELAY_TASK: RELAY_TASK.cancel()
                 RELAY_TASK = asyncio.ensure_future(relay()) if RELAY else None
             self.loop.call_soon_threadsafe(kick)
+            # подключённый телефон узнаёт адрес сразу — можно тут же уходить из дома
+            self.send_json({"t": "hello", "host": platform.node(), "boot": psutil.boot_time(), "relay": RELAY, "rt": RTOKEN})
         return self.relay_get()
     def forget_phones(self):
         """Забыть все телефоны: подключиться снова можно будет только по новому QR или коду."""

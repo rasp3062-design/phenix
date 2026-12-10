@@ -21,6 +21,15 @@ jobs:
         with: { node-version: "22" }
       - run: npm install --omit=dev && node test.js
         working-directory: server
+      - name: Установка сервера одной командой (install.sh)
+        working-directory: server
+        run: |
+          sudo DOMAIN=localhost bash install.sh
+          NODE_TLS_REJECT_UNAUTHORIZED=0 node -e "
+            const W = require('ws'), u = (r) => 'wss://localhost/ws?role=' + r + '&room=' + 'a'.repeat(64);
+            const pc = new W(u('pc')); setTimeout(() => { console.error('нет ответа через wss'); process.exit(1); }, 15000);
+            pc.on('message', (d, bin) => { if (bin && String(d) === 'ok') { console.log('wss через Caddy — OK'); process.exit(0); } });
+            pc.on('open', () => { const ph = new W(u('phone')); ph.on('open', () => ph.send(Buffer.from('ok'))); });"
 
   windows:
     name: Установщик для Windows
