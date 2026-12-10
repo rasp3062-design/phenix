@@ -159,7 +159,7 @@ class SyncService : Service() {
                     val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
                     prefs.edit().putString("pairing", JSONObject(prefs.getString("pairing", "{}")!!).put("psk", "").toString()).apply()
                 }
-                online = true; pause = 1000L; reset = false
+                online = true; pause = 1000L; reset = false; gotB = 0; gotS = 0
                 pending.values.forEach { it.tries = 0; push(it) }   // всё, что не дошло до обрыва, — отправить снова
                 val writer = Thread { writeLoop(s) }.apply { isDaemon = true; start() }
                 try { readLoop(s) } finally { online = false; Island.online(false); writer.interrupt(); broadcastStatus(false); screenFrame = null; audio.clear(); media.clear() }
@@ -176,12 +176,18 @@ class SyncService : Service() {
 
     private fun sleep(ms: Long) { synchronized(wake) { runCatching { wake.wait(ms) } } }
 
+    /** Сколько байт файла и экрана ПК уже получено за эту связь: ПК по ним не шлёт лишнего вперёд. */
+    @Volatile private var gotB = 0L
+    @Volatile private var gotS = 0L
+
     private fun writeLoop(s: Session) {
         try {
-            var lastPing = 0L; var lastPhone = 0L
+            var lastPing = 0L; var lastPhone = 0L; var ackB = -1L; var ackS = -1L
             while (!Thread.currentThread().isInterrupted) {
                 if (reset) { reset = false; s.wire.close(); return }
                 var busy = false
+                val b = gotB; val sc = gotS
+                if (ackB < 0 || b - ackB >= 128 * 1024 || sc != ackS) { ackB = b; ackS = sc; s.send('J', "{\"t\":\"got\",\"b\":$b,\"s\":$sc}".toByteArray()) }
                 audio.poll()?.let { s.send('A', it); busy = true }
                 media.poll()?.let { s.send(it.first, it.second); busy = true }
                 val item = if (busy) queue.poll() else queue.poll(15, TimeUnit.MILLISECONDS)
@@ -205,12 +211,12 @@ class SyncService : Service() {
             while (true) {
                 val (kind, data) = s.recv()
                 if (kind == 'B') {
-                    out?.write(data); got += data.size
+                    out?.write(data); got += data.size; gotB += data.size
                     val pc = if (size > 0) (got * 20 / size).toInt() else 0
                     if (pc != shown) { shown = pc; Island.progress("down", "Файл с компьютера", name, if (size > 0) got.toFloat() / size else 0f) }
                     continue
                 }
-                if (kind == 'S') { screenFrame = data; screenSeq++; continue }
+                if (kind == 'S') { screenFrame = data; screenSeq++; gotS += data.size; continue }
                 val m = JSONObject(String(data))
                 when (m.optString("t")) {
                     "hello" -> { saveRelay(m); Island.online(true, m.optString("host", "Компьютер")); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер"))) }

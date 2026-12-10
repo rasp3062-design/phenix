@@ -59,14 +59,21 @@ class TcpWire(host: String, port: Int, readTimeout: Int = 0) : Wire {
 
 class WsWire(url: String) : Wire {
     private val q = LinkedBlockingQueue<ByteArray>()
+    @Volatile private var dead = false
+    private fun end() { dead = true; q.put(ByteArray(0)) }
     private val ws = OkHttpClient().newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
         override fun onMessage(w: WebSocket, bytes: ByteString) { q.put(bytes.toByteArray()) }   // текстовые «presence» игнорируем
-        override fun onFailure(w: WebSocket, t: Throwable, r: Response?) { q.put(ByteArray(0)) }
-        override fun onClosed(w: WebSocket, code: Int, reason: String) { q.put(ByteArray(0)) }
+        override fun onFailure(w: WebSocket, t: Throwable, r: Response?) = end()
+        override fun onClosing(w: WebSocket, code: Int, reason: String) { w.close(1000, null); end() }
+        override fun onClosed(w: WebSocket, code: Int, reason: String) = end()
     })
-    override fun send(b: ByteArray) { ws.send(b.toByteString()) }
+    /** Ждём, пока уйдёт уже набранное: если накопится 16 МБ (большой файл, слабый интернет), OkHttp сам рвёт связь. */
+    override fun send(b: ByteArray) {
+        while (!dead && ws.queueSize() > 512 * 1024) Thread.sleep(5)
+        if (dead || !ws.send(b.toByteString())) throw IOException("closed")
+    }
     override fun recv(): ByteArray = (q.poll(10, TimeUnit.SECONDS) ?: error("timeout")).also { check(it.isNotEmpty()) { "closed" } }
-    override fun close() { ws.close(1000, null) }
+    override fun close() { dead = true; ws.close(1000, null) }
 }
 
 /** Вы — инициатор: шлёте hello первым. Ключи сессии одноразовые (прямая секретность). */

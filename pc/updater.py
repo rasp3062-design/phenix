@@ -108,10 +108,13 @@ class Updater:
 
         def work():
             try:
-                last = [-1]
+                import time
+                last, shown, size = [-1], [0.0], int(self.info["setup"]["size"])
                 def prog(p):
+                    now = time.monotonic()
+                    if p >= 1 or now - shown[0] > 0.25: shown[0] = now; self.app.push("update_prog", {"p": p, "got": int(p * size), "size": size})   # «34 из 105 МБ» в окне
                     n = int(p * 20)
-                    if n != last[0]: last[0] = n; self.app.push("update_prog", {"p": p}); self.app.act("down", "Загружаю обновление", f"{int(p * 100)}%", 4000, prog=p)
+                    if n != last[0]: last[0] = n; self.app.act("down", "Загружаю обновление", f"{int(p * 100)}%", 4000, prog=p)
                 path = download(self.info["setup"], prog)
                 self.app.act("ok", "Обновление загружено", "Устанавливаю — Phenix перезапустится сам", 6000)
                 run_setup(path)   # установщик сам закроет Phenix, обновит и запустит снова

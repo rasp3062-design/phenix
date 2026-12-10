@@ -24,8 +24,13 @@ android/SecureLink.kt — ядро: connect(ctx, identity, pairing) -> Session; 
 В конце она покажет адрес `wss://…` — впишите его в Phenix на ПК («Связь вне дома»), телефон узнает его сам.
 Та же команда обновляет сервер. Свой домен: `sudo DOMAIN=relay.example.com bash`.
 
-Для пробы без VPS: render.com → New → Blueprint → этот репозиторий (`render.yaml`). На бесплатном тарифе
-5 ГБ трафика в месяц — хватает на команды и мелкие файлы, но не на экран компьютера.
+Бесплатно, для начала (около 10 человек) — Cloudflare Workers, папка `server/cloudflare`:
+
+    cd server/cloudflare && npm install && npx wrangler login && npx wrangler deploy
+
+Адрес `https://phenix-relay.….workers.dev` впишите туда же. Бесплатный лимит — 100 000 запросов в сутки
+(20 сообщений = 1 запрос), за трафик не платят. Если лимит кончился, связь вне дома вернётся на следующий день.
+
 Чтобы адрес был у всех сразу, впишите его в `DEFAULT_RELAY` в `pc/agent.py` и выпустите версию.
 
 ## Ключ подписи Android

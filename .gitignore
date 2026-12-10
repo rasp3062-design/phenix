@@ -8,3 +8,5 @@ camera/Win32/
 server/node_modules/
 server/tmp/
 *.jks
+server/cloudflare/node_modules/
+server/cloudflare/.wrangler/

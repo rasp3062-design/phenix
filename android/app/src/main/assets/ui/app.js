@@ -186,7 +186,7 @@ const UPD = { ver: null, apk: null, p: null, err: '' };
 function updCard() {
   if (!UPD.ver) return '';
   const busy = UPD.p != null && UPD.p < 1 && !UPD.err;
-  return `<button class="navcard spring press" data-act="upd" ${busy ? 'disabled' : ''} style="box-shadow:inset 0 0 0 1.5px var(--acc)"><span class="fic">${svg('M12 4v12M6 10l6 6 6-6M5 20h14')}</span><span style="flex:1"><b style="display:block;font-size:15px">Доступен Phenix ${esc(UPD.ver)}</b><span class="hint" style="margin:0">${UPD.err ? esc(UPD.err) : busy ? 'Загружаю — ' + Math.round(UPD.p * 100) + '%' : UPD.p === 1 ? 'Устанавливаю… Если Android спросит — нажмите «Обновить»' : 'Нажмите — Phenix скачает и установит обновление. Настройки и подключение сохранятся'}</span></span></button>`;
+  return `<button class="navcard spring press" data-act="upd" ${busy ? 'disabled' : ''} style="box-shadow:inset 0 0 0 1.5px var(--acc)"><span class="fic">${svg('M12 4v12M6 10l6 6 6-6M5 20h14')}</span><span style="flex:1"><b style="display:block;font-size:15px">Доступен Phenix ${esc(UPD.ver)}</b><span class="hint" style="margin:0">${UPD.err ? esc(UPD.err) : busy ? (UPD.apk && UPD.apk.size ? `Скачано ${(UPD.p * UPD.apk.size / 1048576).toFixed(1).replace('.', ',')} из ${(UPD.apk.size / 1048576).toFixed(1).replace('.', ',')} МБ` : 'Скачиваю — ' + Math.round(UPD.p * 100) + '%') : UPD.p === 1 ? 'Устанавливаю… Если Android спросит — нажмите «Обновить»' : 'Нажмите — Phenix скачает и установит обновление. Настройки и подключение сохранятся'}</span></span></button>`;
 }
 function vHome() {
   const b = MET[S.big];

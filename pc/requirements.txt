@@ -1,5 +1,5 @@
 cryptography>=42
-websockets>=12
+websockets>=15
 zeroconf
 qrcode
 pyperclip

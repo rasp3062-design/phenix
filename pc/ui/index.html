@@ -182,11 +182,14 @@ const ringHTML = (k, i) => { const e = k === 'none', v = e ? null : val(k);
    <span class="in">${svg(e ? I.none : MET[k].icon, 34)}${e ? '' : `<span class="v" data-num="${k}">${v == null ? '—' : v + MET[k].unit}</span>`}</span></span><span style="font-size:13px;text-align:center">${e ? 'Добавить' : MET[k].name}</span></button>`; };
 
 // облачное обновление: баннер на главной, когда на GitHub есть новая версия
+const mb = (b) => Math.round(b / 1048576);
+const updBtnText = () => { const d = L.updD; return !d ? 'Скачиваю…' : d.p >= 1 ? 'Устанавливаю…' : `${mb(d.got)} из ${mb(d.size)} МБ`; };
+const updNote = () => { const d = L.updD; return d && d.p >= 1 ? 'Скачано. Phenix сейчас обновится и перезапустится сам.' : `Скачиваю обновление${d ? ' — ' + Math.floor(d.p * 100) + '%' : ''}. Потом Phenix установит его и перезапустится сам.`; };
 function updBanner() {
   const U = L.upd; if (!U || !U.new) return '';
   return `<div class="card" style="display:flex;gap:16px;align-items:center;margin-bottom:14px;box-shadow:inset 0 0 0 1.5px var(--acc)"><span class="fic" style="width:48px;height:48px;border-radius:50%">${svg('M12 4v12M6 10l6 6 6-6M5 20h14', 24)}</span>
-   <div style="flex:1"><b style="font-size:16px">Доступен Phenix ${esc(U.new)}</b><p class="hint" style="margin:2px 0 0">${U.busy ? 'Загружаю' + (L.updP != null ? ' — ' + Math.round(L.updP * 100) + '%.' : '…') + ' Потом Phenix установит обновление и перезапустится сам.' : U.err ? esc(U.err) : 'У вас ' + esc(U.cur) + '. Обновление скачается с GitHub, подключённые телефоны и настройки сохранятся.'}</p></div>
-   <button class="btn pri spring press" data-act="update" ${U.busy ? 'disabled' : ''}>${U.busy ? 'Загрузка…' : 'Обновить'}</button></div>`;
+   <div style="flex:1"><b style="font-size:16px">Доступен Phenix ${esc(U.new)}</b><p class="hint" id="updNote" style="margin:2px 0 0">${U.busy ? updNote() : U.err ? esc(U.err) : 'У вас ' + esc(U.cur) + '. Обновление скачается с GitHub, подключённые телефоны и настройки сохранятся.'}</p></div>
+   <button class="btn pri spring press" data-act="update" id="updBtn" style="flex:none;min-width:132px;white-space:nowrap;font-variant-numeric:tabular-nums" ${U.busy ? 'disabled' : ''}>${U.busy ? updBtnText() : 'Обновить'}</button></div>`;
 }
 function vHome() {
   const b = MET[S.big], bv = val(S.big), both = S.layout === 'both';
@@ -254,7 +257,7 @@ function panel() {
    <div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:13px;font-weight:600;color:var(--sub)">Связь вне дома (через интернет)</span>
     <div style="display:flex;gap:8px"><input id="relayUrl" value="${esc((L.relay && L.relay.url) || '')}" placeholder="wss://адрес-вашего-сервера" spellcheck="false" style="flex:1;min-width:0;height:46px;border:0;outline:none;border-radius:14px;background:var(--chip);color:var(--text);padding:0 14px;font:500 14px inherit">
      <button class="btn pri spring press" data-act="relay" style="flex:none">Сохранить</button></div>
-    <p class="hint" style="margin:0">${!L.relay || !L.relay.url ? 'Сейчас телефон видит компьютер только в одной сети Wi‑Fi. Впишите адрес сервера Phenix — и связь будет работать из любого места, через мобильный интернет.' : L.relay.online ? 'Сервер на связи: телефон найдёт компьютер из любого места.' : 'Подключаюсь к серверу…'} Подключённый телефон узнаёт адрес сразу, остальные — при следующем подключении дома.</p></div>
+    <p class="hint" style="margin:0">${!L.relay || !L.relay.url ? 'Сейчас телефон видит компьютер только в одной сети Wi‑Fi. Впишите адрес сервера Phenix — и связь будет работать из любого места, через мобильный интернет.' : L.relay.online ? 'Работает: телефон найдёт компьютер из любого места. Сервер видит только зашифрованные данные. Чтобы связь была только дома, очистите поле и сохраните.' : 'Подключаюсь к серверу…'} Подключённый телефон узнаёт адрес сразу, остальные — при следующем подключении дома.</p></div>
    <button class="btn spring press" data-act="update" style="text-align:left">${L.upd && L.upd.new ? 'Обновить до ' + esc(L.upd.new) : 'Проверить обновления'}<span style="font-weight:400;color:var(--sub)"> · сейчас ${esc((L.upd && L.upd.cur) || '')}</span></button>
    <button class="btn spring press" data-act="forget" style="text-align:left;color:var(--red)">Забыть все телефоны</button>
    <button class="btn spring press" data-act="reset" style="background:transparent;color:var(--sub);text-align:left">Сбросить оформление</button>`;
@@ -382,8 +385,11 @@ window.phenix = {
     else if (type === 'island_style') { L.istyle = d.style; panel(); }
     else if (type === 'island_mode') { L.island = d.mode; panel(); }
     else if (type === 'audio') { L.audio = d; if (L.view === 'phone') render(); }
-    else if (type === 'update') { L.upd = d; L.updP = null; if (L.view === 'home') render(); }
-    else if (type === 'update_prog') { L.updP = d.p; if (L.upd) L.upd.busy = true; if (L.view === 'home') render(); }
+    else if (type === 'update') { L.upd = d; L.updD = null; if (L.view === 'home') render(); }
+    else if (type === 'update_prog') {
+      const was = L.upd && L.upd.busy; L.updD = d; if (L.upd) L.upd.busy = true;
+      const b = $('#updBtn'); if (was && b && b.disabled) { b.textContent = updBtnText(); $('#updNote').textContent = updNote(); } else if (L.view === 'home') render();   // меняем только цифры
+    }
     else if (type === 'paired') { if (pairOpen) closeModal(); toast('Телефон подключён'); }
   }
 };

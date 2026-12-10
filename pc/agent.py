@@ -28,7 +28,7 @@ import updater
 
 PORT = 47800
 # Сервер для связи через интернет. Порядок: переменная SYNC_SERVER → ~/.phenix/config.json → встроенный адрес.
-DEFAULT_RELAY = ""   # сюда впишем адрес после размещения server/ на хостинге, например "wss://phenix-relay.onrender.com"
+DEFAULT_RELAY = "wss://phenix-relay.rasp3062.workers.dev"   # бесплатный сервер Phenix (server/cloudflare), видит только шифротекст
 def _cfg():
     try: return json.loads((Path.home() / ".phenix" / "config.json").read_text())
     except Exception: return {}
@@ -360,12 +360,20 @@ async def _serve(sess):
 
     screen_task = None
     last_mirror = [0.0]
+    # Телефон сообщает, сколько байт файла (b) и экрана (s) уже получил. Не шлём сильно вперёд: через медленный
+    # мобильный интернет экран не копит отставание, а сервер-посредник — память. Старые телефоны молчат: got = None.
+    sent, got = {"b": 0, "s": 0}, {"b": None, "s": None}
+
+    async def stream(kind, key, data, ahead):
+        while got[key] is not None and sent[key] - got[key] > ahead: await asyncio.sleep(0.01)
+        sent[key] += len(data); await sess.send(kind, data)
 
     async def stream_screen(fps):
         while True:
+            while got["s"] is not None and sent["s"] - got["s"] > 400_000: await asyncio.sleep(0.01)   # снимок делаем, только когда его есть куда слать: он всегда свежий
             t0 = time.time()
             jpg = await asyncio.to_thread(SCREEN.grab)
-            await sess.send(b"S", jpg)
+            await stream(b"S", "s", jpg, 400_000)
             await asyncio.sleep(max(0.0, 1 / fps - (time.time() - t0)))
 
     async def listen():
@@ -395,6 +403,8 @@ async def _serve(sess):
                 m = json.loads(d); t = m.get("t")
                 if t == "ping":
                     continue
+                if t == "got":
+                    got.update(b=int(m.get("b", 0)), s=int(m.get("s", 0))); continue
                 if t == "seen":  # телефон увидел «перезагрузка завершена»
                     if (ST.get("pending") or {}).get("id") == m.get("id"): ST["pending"] = None; save(ST)
                     continue
@@ -487,12 +497,12 @@ async def _serve(sess):
             for p in OUTBOX.iterdir():
                 if p.is_file() and time.time() - p.stat().st_mtime > 2:
                     await sess.send(b"J", J({"t": "file_start", "name": p.name, "size": p.stat().st_size}))
-                    total, sent, shown = p.stat().st_size, 0, -1
+                    total, done, shown = p.stat().st_size, 0, -1
                     with open(p, "rb") as fh:
                         while c := fh.read(49152):
-                            await sess.send(b"B", c); sent += len(c)
-                            pc = sent * 20 // total if total else 0
-                            if pc != shown: shown = pc; APP.act("up", "Отправляю на телефон", p.name, 8000, sent / total if total else 0)
+                            await stream(b"B", "b", c, 1 << 20); done += len(c)
+                            pc = done * 20 // total if total else 0
+                            if pc != shown: shown = pc; APP.act("up", "Отправляю на телефон", p.name, 8000, done / total if total else 0)
                     await sess.send(b"J", J({"t": "file_end"})); APP.act("ok", "Отправлено на телефон", p.name, 3000)
                     p.rename(unique(SENT, p.name)); APP.push_files()
             n += 1; await asyncio.sleep(1)
@@ -515,15 +525,17 @@ async def lan(r, w):
 
 RELAY_UP = [False]; RELAY_TASK = None
 async def relay():
-    pause = 1
+    pause, proxy = 1, True   # сначала через прокси из настроек Windows; не вышло — напрямую, и так по очереди
     while True:
+        up = False
         try:
-            async with websockets.connect(f"{RELAY}/ws?role=pc&room={hashlib.sha256(ROOMB).hexdigest()}&token={RTOKEN}", ping_interval=15, ping_timeout=15, max_size=2**21) as ws:
-                pause = 1; RELAY_UP[0] = True   # связь с сервером есть — сбрасываем паузу
+            async with websockets.connect(f"{RELAY}/ws?role=pc&room={hashlib.sha256(ROOMB).hexdigest()}&token={RTOKEN}", ping_interval=15, ping_timeout=15, max_size=2**21, proxy=proxy) as ws:
+                pause = 1; RELAY_UP[0] = up = True   # связь с сервером есть — сбрасываем паузу
                 ch = WS(ws); await serve(await handshake(ch, None))
         except asyncio.CancelledError: RELAY_UP[0] = False; raise
         except Exception as e: log(f"relay: {type(e).__name__}")
         RELAY_UP[0] = False
+        if not up: proxy = None if proxy else True
         await asyncio.sleep(pause + random.random()); pause = min(30, pause * 2)
 
 # Код из 6 цифр для входа без камеры: телефон находит ПК в той же сети Wi‑Fi и обменивается с ним ключами,
