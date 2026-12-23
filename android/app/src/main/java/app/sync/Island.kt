@@ -41,7 +41,9 @@ object Island {
     fun useSys(ctx: Context) = when (mode(ctx)) { "system", "both" -> true; "auto" -> hyperOk(ctx); else -> false }
     private fun paired(ctx: Context) = prefs(ctx).contains("pairing")
 
-    fun enabled(ctx: Context) = useOwn(ctx) && Settings.canDrawOverlays(ctx) && paired(ctx)
+    /** «Управление Phenix» рисует поверх экрана само, отдельное разрешение ему не нужно. */
+    fun allowed(ctx: Context) = Settings.canDrawOverlays(ctx) || PhenixAccess.service() != null
+    fun enabled(ctx: Context) = useOwn(ctx) && allowed(ctx) && paired(ctx)
 
     /** Показать, убрать или пересоздать остров (после смены настроек или включения спец. возможностей). */
     fun refresh(ctx: Context) = main.post {

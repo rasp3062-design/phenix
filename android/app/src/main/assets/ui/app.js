@@ -138,12 +138,12 @@ const designGroups = (full) => {
 
 function vSetup() {
   if (L.paired && L.notPaired) return `<h1>Компьютер не узнаёт телефон</h1>
-  <p class="hint" style="font-size:15px">На компьютере этот телефон удалили из подключённых. Откройте Phenix на ПК → «Подключить телефон» и отсканируйте QR или введите код.</p>
+  <p class="hint" style="font-size:15px">Код устарел или этот телефон удалили из подключённых. Откройте Phenix на ПК → «Подключить телефон» и отсканируйте QR или введите код.</p>
   <button class="btn pri spring press" data-act="pair">Сканировать QR-код</button>
   <button class="btn spring press" data-act="code">Ввести код</button>
   <div class="label">Оформление</div>${designGroups(false)}`;
   return `<h1>${L.paired ? 'Ищу компьютер…' : 'Подключите компьютер'}</h1>
-  <p class="hint" style="font-size:15px">${L.paired ? 'Телефон и компьютер помнят друг друга — связь вернётся сама, как только оба будут в одной сети Wi‑Fi. Проверьте, что Phenix запущен на компьютере (значок у часов).' : 'Установите Phenix на компьютер и отсканируйте QR-код. Управление появится после подключения.'}</p>
+  <p class="hint" style="font-size:15px">${L.paired ? 'Телефон и компьютер помнят друг друга — связь вернётся сама, как только оба будут в одной сети Wi‑Fi. Проверьте, что Phenix запущен на компьютере (значок у часов).' : '1. На компьютере откройте <b style="color:var(--text);user-select:text;overflow-wrap:anywhere">github.com/rasp3062-design/phenix/releases</b> и установите Phenix-Setup.exe.<br>2. Отсканируйте здесь QR-код, который покажет компьютер.'}</p>
   <button class="btn pri spring press" data-act="pair">${L.paired ? 'Подключить заново (QR)' : 'Сканировать QR-код'}</button>
   <button class="btn spring press" data-act="code">Ввести код</button>
   <div class="label">Оформление</div>${designGroups(false)}`;
@@ -207,7 +207,7 @@ function vFiles() {
   <button class="btn pri spring press" data-act="file">Отправить файл на компьютер</button>
   <div class="card" style="padding:6px 18px">${L.files.length ? L.files.slice(0, 30).map((f, i) => `<button class="file" data-open="${i}"><span class="fic">${svg(I.doc, 20)}</span><span style="flex:1;min-width:0"><b style="display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</b><span class="hint" style="margin:0">${(f.size / 1024 / 1024).toFixed(1).replace('.', ',')} МБ, ${f.from}</span></span></button>`).join('') : '<p class="hint" style="padding:12px 0">Здесь появятся файлы с компьютера. Отправьте файл из окна Phenix на ПК — кнопка «Отправить файл» или перетащите его в окно.</p>'}</div>
   <div class="label">Буфер обмена</div>
-  <div class="card" style="display:flex;flex-direction:column;gap:10px"><textarea id="clipText" placeholder="Текст синхронизируется в обе стороны">${esc(L.clip || '')}</textarea><button class="btn spring press" data-act="clipSend" style="background:var(--chip)">Отправить на ПК</button></div>`;
+  <div class="card" style="display:flex;flex-direction:column;gap:10px"><textarea id="clipText" placeholder="Текст для компьютера">${esc(L.clip || '')}</textarea><button class="btn spring press" data-act="clipSend" style="background:var(--chip)">Отправить на ПК</button></div>`;
 }
 
 const REMOTE = [
@@ -432,6 +432,14 @@ function send(a) {
 
 // ---------- события от приложения ----------
 const ctx = { N, S: () => S, L, island, vib, svg, I, esc, hexA, back: () => { N.orient('user'); render(); } };
+/** Добавить файлы с ПК в список (новые — первыми). Без списка — забрать у приложения те, что пришли, пока экран был закрыт. */
+function addFiles(list) {
+  if (!list) { try { list = JSON.parse(N.files ? N.files() : '[]'); } catch { list = []; } }
+  const have = new Set(L.files.map((f) => f.path)), add = list.filter((f) => !have.has(f.path));
+  if (!add.length) return;
+  L.files = [...add.map((f) => ({ name: f.name, size: f.size || 0, path: f.path, from: f.from || 'с компьютера' })), ...L.files].slice(0, 50);
+  localStorage.setItem('phenix.files', JSON.stringify(L.files));
+}
 window.phenix = {
   emit(type, d) {
     if (type === 'update') {   // от GitHub или от компьютера
@@ -442,7 +450,7 @@ window.phenix = {
       UPD.asked = false; render(); return;
     }
     if (type === 'update_prog') { if (d.err) { UPD.err = d.err; UPD.p = null; } else UPD.p = d.p; if (L.view === 'home' || L.view === 'design') render(); return; }
-    if (type === 'init') { L.paired = d.paired; L.online = d.online; if (d.host) L.host = d.host; render(); }
+    if (type === 'init') { addFiles(); L.paired = d.paired; L.online = d.online; if (d.host) L.host = d.host; render(); }
     else if (type === 'status') {
       const was = L.online; L.online = !!d.online; if (d.host) L.host = d.host;
       if (d.json) L.m = JSON.parse(d.json);
@@ -455,11 +463,12 @@ window.phenix = {
     else if (type === 'link') { const np = d.err === 'notpaired'; if (np !== !!L.notPaired) { L.notPaired = np; if (!L.online) render(); } }
     else if (type === 'clip') { L.clip = d.text; const ta = $('#clipText'); if (ta) ta.value = d.text; island('Буфер с ПК получен'); }
     else if (type === 'file') {
-      L.files.unshift({ name: d.name, size: d.size || 0, path: d.path, from: d.from || 'с компьютера' });
-      L.files = L.files.slice(0, 50); localStorage.setItem('phenix.files', JSON.stringify(L.files));
+      addFiles([d]);
       island('Файл: ' + d.name, 3500); if (L.view === 'files') render();
     }
+    else if (type === 'sending') island(d.n > 1 ? 'Отправляю файлов: ' + d.n : 'Отправляю: ' + d.name, 3000);
     else if (type === 'sent') island('Отправлено: ' + d.name, 3000);
+    else if (type === 'send_fail') island('Не отправлен: ' + d.name + '. Попробуйте ещё раз', 5000);
     else if (type === 'cmd') {
       const a = d.a, op = L.op;
       if (op && (d.id === op.id || (d.stage === 'done' && a === op.kind))) {

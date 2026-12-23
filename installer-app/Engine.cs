@@ -26,11 +26,13 @@ namespace PhenixSetup
         public bool Camera = true, Mic = true, AutoStart = true, DesktopIcon = true;
         /// <summary>Не закрывать программы, а положить новые файлы рядом с занятыми (подхватятся после перезапуска программ).</summary>
         public bool MoveLocked;
+        bool updating;
         public readonly List<string> Warnings = new List<string>();
 
         /// <summary>Обновление: те же компоненты, что уже стоят. Драйвер микрофона не трогаем — он ставится один раз.</summary>
         public void KeepCurrent()
         {
+            updating = true;
             Camera = File.Exists(Path.Combine(Dir, "drivers", "PhenixCamera64.dll")) || !File.Exists(Exe);
             Mic = false;
             AutoStart = Run(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Query /TN Phenix") == 0;
@@ -43,6 +45,7 @@ namespace PhenixSetup
             if (Camera) s.Add(("Регистрирую Phenix Camera", RegisterCamera));
             if (Mic) { s.Add(("Скачиваю драйвер микрофона", DownloadMic)); s.Add(("Устанавливаю драйвер микрофона", InstallMic)); }
             if (AutoStart) s.Add(("Настраиваю запуск с Windows", () => Task.Run(() => Run(Exe, "--install"))));
+            s.Add(("Разрешаю связь в брандмауэре", Firewall));
             s.Add((DesktopIcon ? "Создаю значки" : "Добавляю в меню «Пуск»", Shortcuts));
             s.Add(("Завершаю установку", Register));
             return s;
@@ -108,6 +111,19 @@ namespace PhenixSetup
                 Warnings.Add("Драйвер микрофона не установился. Его можно поставить позже с сайта vb-audio.com.");
         });
 
+        /// <summary>Брандмауэр Windows: телефону нужны порт связи (47800) и поиск компьютера в сети (5353). Правила только для Phenix.
+        /// При установке прежние правила для Phenix убираем: если когда-то нажали «Отмена» в окне Windows, запрет сильнее разрешения.
+        /// При обновлении меняем только своё правило — чужие запреты молча не снимаем.</summary>
+        Task Firewall() => Task.Run(() =>
+        {
+            if (updating) Netsh($"delete rule name=\"Phenix\" dir=in program=\"{Exe}\""); else RemoveFirewall();
+            var tcp = Netsh($"add rule name=\"Phenix\" dir=in action=allow program=\"{Exe}\" protocol=TCP localport=47800 profile=any");
+            var udp = Netsh($"add rule name=\"Phenix\" dir=in action=allow program=\"{Exe}\" protocol=UDP localport=5353 profile=any");
+            if (tcp != 0 || udp != 0) Warnings.Add("Не удалось настроить брандмауэр. Если телефон не найдёт компьютер, разрешите Phenix доступ к сети, когда Windows спросит.");
+        });
+        static void RemoveFirewall() => Netsh($"delete rule name=all dir=in program=\"{Exe}\"");
+        static int Netsh(string args) => Run(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "advfirewall firewall " + args);
+
         Task Shortcuts() => Task.Run(() =>
         {
             Directory.CreateDirectory(StartMenu);
@@ -125,6 +141,9 @@ namespace PhenixSetup
             File.WriteAllText(ps1, UpdateScript, new System.Text.UTF8Encoding(true));
             var tr = $"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \\\"{ps1}\\\"";
             Run(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), $"/Create /TN PhenixUpdate /SC ONCE /ST 00:00 /RL HIGHEST /F /TR \"{tr}\"");
+            // иначе на ноутбуке без зарядки кнопка «Обновить» ничего не запустит
+            Run(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+                "-NoProfile -NonInteractive -Command \"Set-ScheduledTask -TaskName PhenixUpdate -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)\"");
         }
 
         const string UpdateScript = @"# Phenix: установка обновления без окна «Разрешить изменения?» — задачу PhenixUpdate создал установщик.
@@ -194,6 +213,7 @@ Start-Process $dst -ArgumentList '--update'
             if (File.Exists(Exe)) Run(Exe, "--uninstall");   // автозапуск и прежний микрофон Windows
             Run(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /TN Phenix /F");   // на случай, если программы уже нет
             Run(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /TN PhenixUpdate /F");
+            RemoveFirewall();
             var cam = Path.Combine(Dir, "drivers", "PhenixCamera64.dll");
             if (File.Exists(cam)) Run(Path.Combine(Environment.SystemDirectory, "regsvr32.exe"), $"/u /s \"{cam}\"");
             var wow = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysWOW64", "regsvr32.exe");

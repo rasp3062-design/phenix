@@ -16,13 +16,11 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
-import java.io.File
 
 /**
  * Главный экран: интерфейс из assets/ui (те же экраны и анимации, что в макетах),
@@ -62,10 +60,9 @@ class MainActivity : AppCompatActivity() {
         Island.refresh(this)
     }
     private val pickToSend = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        uris.forEach { u ->
-            SyncService.sendFile(this, u)
-            emit("sent", JSONObject().put("name", u.lastPathSegment ?: "файл"))
-        }
+        val ok = uris.filter { SyncService.sendFile(this, it) }   // «Отправлено» придёт, когда компьютер подтвердит файл
+        if (ok.isNotEmpty()) emit("sending", JSONObject().put("n", ok.size).put("name", FileOut.nameOf(this, ok[0])))
+        if (ok.size < uris.size) emit("toast", JSONObject().put("text", "Не удалось открыть файлов: ${uris.size - ok.size}"))
     }
     private val pickForPage = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data)); fileCallback = null
@@ -144,7 +141,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() { Remote.visible = false; Island.refresh(this); super.onPause() }
     private fun islandState() = Thread {   // проверка HyperOS ходит в системный провайдер — не в главном потоке
         val m = Island.mode(this)
-        val st = JSONObject().put("on", m != "off").put("mode", m).put("allowed", android.provider.Settings.canDrawOverlays(this))
+        val st = JSONObject().put("on", m != "off").put("mode", m).put("allowed", Island.allowed(this))
             .put("above", PhenixAccess.enabled()).put("own", Island.useOwn(this)).put("sys", Island.useSys(this))
             .put("xiaomi", SysIsland.isXiaomi()).put("hyper", SysIsland.describe(this)).put("notif", notifOk())
         runOnUiThread { emit("island", st) }
@@ -288,10 +285,11 @@ class MainActivity : AppCompatActivity() {
         }
         @JavascriptInterface fun openFile(path: String) = runOnUiThread {
             runCatching {
-                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.provider", File(path))
-                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, contentResolver.getType(uri) ?: "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            }
+                startActivity(FileIn.viewIntent(this@MainActivity, path))
+            }.onFailure { emit("toast", JSONObject().put("text", "Не получилось открыть: файл удалён или для него нет программы")) }
         }
+        /** Последние файлы с ПК, в том числе полученные, пока Phenix был закрыт. */
+        @JavascriptInterface fun files(): String = FileIn.recent(this@MainActivity)
         @JavascriptInterface fun vibrate(ms: Int) {
             runCatching { getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createOneShot(ms.toLong().coerceIn(1, 500), VibrationEffect.DEFAULT_AMPLITUDE)) }
         }
@@ -347,7 +345,7 @@ class MainActivity : AppCompatActivity() {
             Thread {
                 val own = Island.useOwn(this@MainActivity); val sys = Island.useSys(this@MainActivity)
                 runOnUiThread {
-                    if (own && !android.provider.Settings.canDrawOverlays(this@MainActivity))
+                    if (own && !Island.allowed(this@MainActivity))
                         runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
                     else if (sys && !notifOk()) fixNotifications()
                     Island.refresh(this@MainActivity); islandState()

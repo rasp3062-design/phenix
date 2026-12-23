@@ -473,18 +473,27 @@ class NativeIsland:
                 if not a: return
                 self._go("compact")
                 soon = time.time() + 0.45
+                off = lambda: self._activity("off", "Телефон не на связи", "Откройте Phenix на телефоне", 3500, None, "bad")
                 if a == "ring":
-                    self._send({"t": "phone_cmd", "a": "ring"})
-                    self.later.append((soon, lambda: self._activity("ring", "Телефон звонит", "Нажмите «Нашёл» на телефоне", 3500, None, "warn")))
-                elif a == "silent": self._send({"t": "phone_cmd", "a": "silent"})
+                    ok = self._send({"t": "phone_cmd", "a": "ring"})
+                    self.later.append((soon, (lambda: self._activity("ring", "Звоню на телефон", "Нажмите «Нашёл» на телефоне", 3500, None, "warn")) if ok else off))
+                elif a == "silent":
+                    if not self._send({"t": "phone_cmd", "a": "silent"}): self.later.append((soon, off))
                 elif a == "clip":
-                    threading.Thread(target=self._safe, args=(self.app.send_clip,), daemon=True).start()
-                    self.later.append((soon, lambda: self._activity("clip", "Буфер отправлен на телефон", "", 2400)))
+                    def clip():
+                        try: r = self.app.send_clip()
+                        except Exception: r = "off"
+                        show = {"ok": lambda: self._activity("clip", "Текст отправлен на телефон", "", 2400),
+                                "empty": lambda: self._activity("off", "В буфере нет текста", "Сначала скопируйте его", 3000, None, "warn")}.get(r, off)
+                        with self.lock: self.later.append((max(soon, time.time()), show))
+                    threading.Thread(target=clip, daemon=True).start()
                 elif a == "open": threading.Thread(target=self._safe, args=(self.app.ui.show,), daemon=True).start()
             else:
                 self.out_since = None; self._go("expanded")
 
-    def _send(self, obj): self._safe(self.app.send_json, obj)
+    def _send(self, obj):
+        try: return bool(self.app.send_json(obj))
+        except Exception: return False
 
     @staticmethod
     def _safe(f, *a):

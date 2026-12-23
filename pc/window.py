@@ -40,11 +40,13 @@ class Api:
     def audio_set(self, out=None, mon=None, gain=None, inp=None, mute=None, main=None): return self._app.audio_set(out, mon, gain, inp, mute, main)
     def open_folder(self): self._app.open_folder()
     def open_file(self, path): self._app.open_file(path)
-    def send_clip(self): self._app.send_clip()
-    def phone(self, what): self._app.send_json({"t": "phone_cmd", "a": what})
-    def request(self, what, on): self._app.send_json({"t": "req", "what": what, "on": bool(on)})
+    # Ответы: ушло ли на самом деле. Без связи окно говорит об этом, а не «готово».
+    def send_clip(self): return self._app.send_clip()
+    def clip_auto(self, on=None): return self._app.clip_auto(on)
+    def phone(self, what): return self._app.send_json({"t": "phone_cmd", "a": what})
+    def request(self, what, on): return self._app.send_json({"t": "req", "what": what, "on": bool(on)})
     def phone_tap(self, x, y): self._app.send_json({"t": "tap", "x": float(x), "y": float(y)})
-    def phone_nav(self, key): self._app.send_json({"t": "nav", "k": key})
+    def phone_nav(self, key): return self._app.send_json({"t": "nav", "k": key})
 
     def island(self, on): self._app.ui.island_set_mode("phenix" if on else "off")
     def island_style(self, s=None):

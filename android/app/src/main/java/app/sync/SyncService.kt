@@ -6,7 +6,6 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
 import android.os.*
-import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
@@ -36,16 +35,19 @@ class SyncService : Service() {
         @Volatile var screenSeq = 0L
         @Volatile var app: Context? = null
 
-        fun json(o: JSONObject) { queue.offer(o.toString().toByteArray()) }
+        fun json(o: JSONObject) {
+            val b = o.toString().toByteArray()
+            if (o.optString("t") == "pad_play" && FileOut.afterPads(b)) return
+            queue.offer(b)
+        }
         fun sendAudio(pcm: ByteArray) { if (online && !audio.offer(pcm)) { audio.poll(); audio.offer(pcm) } }
         fun sendMedia(kind: Char, jpeg: ByteArray) { if (online && !media.offer(kind to jpeg)) { media.poll(); media.offer(kind to jpeg) } }
 
-        /** Отправить файл из памяти (звуки саундпада). */
-        fun sendBytes(name: String, data: ByteArray) {   // сразу в очередь: следующая команда «играй» уйдёт после файла
-            queue.put(JSONObject().put("t", "file_start").put("name", name).toString().toByteArray())
-            var i = 0
-            while (i < data.size) { val n = minOf(49152, data.size - i); queue.put(byteArrayOf(1) + data.copyOfRange(i, i + n)); i += n }
-            queue.put(JSONObject().put("t", "file_end").toString().toByteArray())
+        /** Звук саундпада: уходит той же дорожкой, что файлы, а «играй» — следом за ним. */
+        fun sendBytes(name: String, data: ByteArray) = FileOut.addPad(name, data)
+        fun event(type: String, m: JSONObject) {
+            val c = app ?: return
+            c.sendBroadcast(Intent(ACTION_EVENT).setPackage(c.packageName).putExtra("type", type).putExtra("json", m.toString()))
         }
         private const val CH = "phenix"
         private val queue = LinkedBlockingQueue<ByteArray>(256)
@@ -78,24 +80,7 @@ class SyncService : Service() {
         /** Разбудить цикл переподключения прямо сейчас (появилась сеть). */
         fun kick() { synchronized(wake) { wake.notifyAll() } }
 
-        /** Файл открываем сразу (пока у нас есть доступ к нему — «Поделиться» даёт его ненадолго), копируем в фоне. */
-        fun sendFile(ctx: Context, uri: Uri): Boolean {
-            var size = 0L
-            val name = runCatching { ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                if (c.moveToFirst()) { size = c.getLong(c.getColumnIndexOrThrow(OpenableColumns.SIZE)).coerceAtLeast(0); c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) } else null
-            } }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-            val input = runCatching { ctx.contentResolver.openInputStream(uri) }.getOrNull() ?: return false
-            Thread {
-                queue.put(JSONObject().put("t", "file_start").put("name", name).put("size", size).toString().toByteArray())
-                var done = 0L; var shown = -1
-                input.use { s -> val buf = ByteArray(49152); while (true) { val n = s.read(buf); if (n <= 0) break; queue.put(byteArrayOf(1) + buf.copyOf(n)); done += n
-                    val pc = if (size > 0) (done * 20 / size).toInt() else 0
-                    if (pc != shown) { shown = pc; Island.progress("up", "Отправляю на ПК", name, if (size > 0) done.toFloat() / size else 0f) } } }
-                queue.put(JSONObject().put("t", "file_end").toString().toByteArray())
-                Island.show("ok", "Отправлено на ПК", name)
-            }.start()
-            return true
-        }
+        fun sendFile(ctx: Context, uri: Uri): Boolean = FileOut.add(ctx, uri)
     }
 
     private lateinit var net: ConnectivityManager.NetworkCallback
@@ -160,9 +145,10 @@ class SyncService : Service() {
                     prefs.edit().putString("pairing", JSONObject(prefs.getString("pairing", "{}")!!).put("psk", "").toString()).apply()
                 }
                 online = true; pause = 1000L; reset = false; gotB = 0; gotS = 0
+                val epoch = FileOut.connected()
                 pending.values.forEach { it.tries = 0; push(it) }   // всё, что не дошло до обрыва, — отправить снова
-                val writer = Thread { writeLoop(s) }.apply { isDaemon = true; start() }
-                try { readLoop(s) } finally { online = false; Island.online(false); writer.interrupt(); broadcastStatus(false); screenFrame = null; audio.clear(); media.clear() }
+                val writer = Thread { writeLoop(s, epoch) }.apply { isDaemon = true; start() }
+                try { readLoop(s, epoch) } finally { online = false; FileOut.disconnected(); Island.online(false); writer.interrupt(); broadcastStatus(false); screenFrame = null; audio.clear(); media.clear() }
             } catch (e: NotPaired) {   // ПК забыл телефон: сказать об этом, а не искать молча вечно
                 online = false
                 event("link", JSONObject().put("err", "notpaired"))
@@ -180,8 +166,9 @@ class SyncService : Service() {
     @Volatile private var gotB = 0L
     @Volatile private var gotS = 0L
 
-    private fun writeLoop(s: Session) {
+    private fun writeLoop(s: Session, epoch: Int) {
         try {
+            s.send('J', """{"t":"caps","fack":1}""".toByteArray())   // телефон подтверждает каждый сохранённый файл
             var lastPing = 0L; var lastPhone = 0L; var ackB = -1L; var ackS = -1L
             while (!Thread.currentThread().isInterrupted) {
                 if (reset) { reset = false; s.wire.close(); return }
@@ -190,8 +177,10 @@ class SyncService : Service() {
                 if (ackB < 0 || b - ackB >= 128 * 1024 || sc != ackS) { ackB = b; ackS = sc; s.send('J', "{\"t\":\"got\",\"b\":$b,\"s\":$sc}".toByteArray()) }
                 audio.poll()?.let { s.send('A', it); busy = true }
                 media.poll()?.let { s.send(it.first, it.second); busy = true }
-                val item = if (busy) queue.poll() else queue.poll(15, TimeUnit.MILLISECONDS)
-                if (item != null) { if (item[0] == 1.toByte()) s.send('B', item.copyOfRange(1, item.size)) else s.send('J', item) }
+                var item = queue.poll()                                       // команды — раньше кусков файла
+                if (item == null) FileOut.next(epoch)?.let { s.send(it.first, it.second); busy = true }
+                if (item == null && !busy) item = queue.poll(15, TimeUnit.MILLISECONDS)
+                if (item != null) s.send('J', item)
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastPhone > 10_000) { lastPhone = now; runCatching { s.send('J', Phone.status(this).toString().toByteArray()) } }
                 if (now - lastPing > 5_000) { s.send('J', """{"t":"ping"}""".toByteArray()); lastPing = now }
@@ -205,21 +194,26 @@ class SyncService : Service() {
         }
     }
 
-    private fun readLoop(s: Session) {
-        var out: FileOutputStream? = null; var name = ""; var size = 0L; var got = 0L; var shown = -1
+    private fun readLoop(s: Session, epoch: Int) {
+        var f: FileIn? = null; var shown = -1
+        fun answer(id: String, ok: Boolean) { if (id.isNotEmpty()) json(JSONObject().put("t", "file_ok").put("id", id).put("ok", ok)) }
+        fun failed(name: String) = Island.show("off", "Файл не сохранился", "$name: проверьте место на телефоне", 5000)
         try {
             while (true) {
                 val (kind, data) = s.recv()
                 if (kind == 'B') {
-                    out?.write(data); got += data.size; gotB += data.size
-                    val pc = if (size > 0) (got * 20 / size).toInt() else 0
-                    if (pc != shown) { shown = pc; Island.progress("down", "Файл с компьютера", name, if (size > 0) got.toFloat() / size else 0f) }
+                    gotB += data.size
+                    val c = f ?: continue
+                    if (runCatching { c.write(data) }.isFailure) { c.abort(); f = null; failed(c.name); answer(c.id, false); continue }   // нет места — сказать ПК, а не рвать связь
+                    val pc = if (c.size > 0) (c.got * 20 / c.size).toInt() else 0
+                    if (pc != shown) { shown = pc; Island.progress("down", "Файл с компьютера", c.name, if (c.size > 0) c.got.toFloat() / c.size else 0f) }
                     continue
                 }
                 if (kind == 'S') { screenFrame = data; screenSeq++; gotS += data.size; continue }
                 val m = JSONObject(String(data))
                 when (m.optString("t")) {
-                    "hello" -> { saveRelay(m); Island.online(true, m.optString("host", "Компьютер")); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер"))) }
+                    "file_ok" -> FileOut.result(m.optString("id"), m.optBoolean("ok"))
+                    "hello" -> { FileOut.hello(epoch, m.optInt("fack") == 1); saveRelay(m); Island.online(true, m.optString("host", "Компьютер")); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер"))) }
                     "status" -> Island.status(m).let { sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true)
                         .putExtra("host", m.optString("host", "Компьютер")).putExtra("json", m.toString())) }
                     "ack" -> {
@@ -240,22 +234,26 @@ class SyncService : Service() {
                         Island.show("clip", "Скопировано с компьютера", text.replace('\n', ' ').take(60))
                         sendBroadcast(Intent(ACTION_CLIP).setPackage(packageName).putExtra("text", text))
                     }
-                    "file_start" -> { runCatching { out?.close() }; name = File(m.optString("name", "file")).name; size = m.optLong("size"); got = 0; shown = -1; out = FileOutputStream(File(getExternalFilesDir(null), name)) }
-                    "file_end" -> {
-                        out?.close(); out = null
-                        val f = File(getExternalFilesDir(null), name)
-                        Island.show("ok", "Файл получен", name, 3000)
-                        sendBroadcast(Intent(ACTION_FILE).setPackage(packageName).putExtra("name", name).putExtra("path", f.absolutePath).putExtra("size", f.length()))
+                    "file_start" -> {
+                        f?.abort(); shown = -1
+                        val n = m.optString("name", "file"); val id = m.optString("id")
+                        f = runCatching { FileIn(this, n, m.optLong("size"), id) }.getOrNull()
+                        if (f == null) { failed(n); answer(id, false) }
+                    }
+                    "file_end" -> f?.let { c ->
+                        f = null
+                        val ok = c.finish(m.optLong("size", -1)); answer(c.id, ok)
+                        if (!ok) { failed(c.name); return@let }
+                        FileIn.received(this, c)
+                        Island.show("ok", "Файл в «Загрузках»", c.name, 3000)
+                        sendBroadcast(Intent(ACTION_FILE).setPackage(packageName).putExtra("name", c.name).putExtra("path", c.path).putExtra("size", c.got))
                     }
                 }
             }
         } finally {   // связь оборвалась посреди файла: закрыть и удалить недокачанный
-            out?.let { o -> runCatching { o.close() }; runCatching { File(getExternalFilesDir(null), name).delete() } }
+            f?.abort()
         }
     }
-
-    private fun event(type: String, m: JSONObject) =
-        sendBroadcast(Intent(ACTION_EVENT).setPackage(packageName).putExtra("type", type).putExtra("json", m.toString()))
 
     private fun cmdEvent(id: String, a: String, stage: String, err: String) {
         Island.cmd(a, stage, err)

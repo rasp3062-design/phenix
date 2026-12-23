@@ -23,19 +23,20 @@ class ShareActivity : Activity() {
         runCatching { SyncService.start(this) }
         val uris = streams(intent)
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        val on = SyncService.isOnline(); val later = "Компьютер не на связи. "
         val msg = when {
             uris.isNotEmpty() -> {
                 val n = uris.count { SyncService.sendFile(this, it) }
-                if (n == 0) "Не удалось открыть файл" else if (n == 1) "Отправляю на компьютер" else "Отправляю на компьютер: $n"
+                if (n == 0) "Не удалось открыть файл" else (if (on) "Отправляю на компьютер" else later + "Отправлю, когда он появится") + if (n > 1) ", файлов: $n" else ""
             }
             text.isNotEmpty() -> {
                 val url = Regex("""https?://\S+""").find(text)?.value
-                if (url != null) { SyncService.json(JSONObject().put("t", "open_url").put("url", url)); "Ссылка откроется на компьютере" }
-                else { SyncService.json(JSONObject().put("t", "clip").put("text", text.take(20000))); "Текст скопирован на компьютер" }
+                if (url != null) { SyncService.json(JSONObject().put("t", "open_url").put("url", url)); if (on) "Ссылка откроется на компьютере" else later + "Ссылка откроется, когда он появится" }
+                else { SyncService.json(JSONObject().put("t", "clip").put("text", text.take(20000))); if (on) "Текст отправлен на компьютер" else later + "Текст уйдёт, когда он появится" }
             }
             else -> "Нечего отправлять"
         }
-        Toast.makeText(this, if (SyncService.isOnline()) msg else "$msg, как только он будет на связи", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         finish()
     }
 

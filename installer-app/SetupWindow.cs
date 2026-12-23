@@ -264,8 +264,11 @@ namespace PhenixSetup
         void ShowQr(DateTime launched)
         {
             var s = new StackPanel();
+            Height += 44;   // место для ссылки на приложение
             s.Children.Add(Ui.Title("Отсканируйте код"));
             s.Children.Add(Ui.T("В приложении Phenix на телефоне нажмите «Сканировать QR-код».", 13, Ui.Sub, null, 6));
+            // приложения на телефоне ещё нет: та же рамка показывает QR на скачивание и обратно
+            const string ApkUrl = "https://github.com/rasp3062-design/phenix/releases/latest/download/Phenix.apk";
             var img = new Image { Width = 168, Height = 168 };
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.NearestNeighbor);
             var frameBox = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(14), Padding = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 20, 0, 0), Child = img };
@@ -279,7 +282,22 @@ namespace PhenixSetup
             var done = Ui.Button("Готово", Close); done.Visibility = Visibility.Collapsed;
             Show(s, done, Ui.Link("Подключу позже", Close));
 
-            string code = null; var waitStart = DateTime.Now;
+            var title = (TextBlock)s.Children[0]; var hint = (TextBlock)s.Children[1]; string pairTitle = title.Text, pairHint = hint.Text;
+            bool apk = false; TextBlock swap = null; string code = null;
+            void Swap()
+            {
+                apk = !apk;
+                title.Text = apk ? "Скачайте приложение" : pairTitle;
+                hint.Text = apk ? "Наведите обычную камеру телефона, откройте ссылку и установите Phenix.apk. Нужен Android 13 или новее." : pairHint;
+                img.Source = apk ? Qr(ApkUrl) : code != null ? Qr(code) : null;
+                pin.Visibility = !apk && pin.Inlines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                statusRow.Visibility = apk ? Visibility.Collapsed : Visibility.Visible;
+                swap.Text = apk ? "Приложение установлено, показать код" : "На телефоне ещё нет Phenix?";
+            }
+            swap = Ui.Link("На телефоне ещё нет Phenix?", Swap);
+            s.Children.Add(swap);
+
+            var waitStart = DateTime.Now;
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             timer.Tick += (_, __) =>
             {
@@ -288,14 +306,14 @@ namespace PhenixSetup
                     code = Engine.PairCode(launched);
                     if (code != null)
                     {
-                        img.Source = Qr(code); status.Text = "Жду телефон";
+                        if (!apk) img.Source = Qr(code); status.Text = "Жду телефон";
                         var p = Engine.PairPin(launched);
                         if (p != null)
                         {
                             pin.Inlines.Clear();
                             pin.Inlines.Add(new System.Windows.Documents.Run("Без камеры: «Ввести код» в приложении (в той же сети Wi‑Fi)\n"));
                             pin.Inlines.Add(new System.Windows.Documents.Run(p) { FontSize = 26, FontWeight = FontWeights.Bold, Foreground = Ui.Text });
-                            pin.Visibility = Visibility.Visible;
+                            if (!apk) pin.Visibility = Visibility.Visible;
                         }
                     }
                     else if ((DateTime.Now - waitStart).TotalSeconds > 30)
@@ -307,7 +325,7 @@ namespace PhenixSetup
                 }
                 if (Engine.PhoneAlreadyPaired())
                 {
-                    timer.Stop(); dot.BeginAnimation(OpacityProperty, null); dot.Opacity = 1;
+                    timer.Stop(); if (apk) Swap(); swap.Visibility = Visibility.Collapsed; dot.BeginAnimation(OpacityProperty, null); dot.Opacity = 1;
                     status.Text = "Телефон подключён"; status.Foreground = Ui.Green; status.FontWeight = FontWeights.Bold;
                     done.Visibility = Visibility.Visible; Ui.Appear(done);
                 }

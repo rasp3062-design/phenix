@@ -112,7 +112,7 @@ const call = (m, ...a) => { const x = api(); return x && x[m] ? x[m](...a) : Pro
 const DEF = { theme: 'graphite', accent: '#2BD96B', radius: 28, dockPos: 'center', labels: true, layout: 'both', slots: ['pbat', 'pmem', 'cpu', 'ram'], big: 'pbat', panel: false };
 const S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('phenix.pc') || '{}'));
 const save = () => localStorage.setItem('phenix.pc', JSON.stringify(S));
-const L = { island: 'phenix', istyle: 'float', view: 'home', online: false, phone: {}, pc: {}, files: [], mirror: null, mirrorOn: false, cam: false, mic: false, host: '' };
+const L = { island: 'phenix', istyle: 'float', view: 'home', online: false, phone: {}, pc: {}, files: [], mirror: null, mirrorOn: false, cam: false, mic: false, host: '', clipAuto: true };
 const THEMES = {
   graphite: { name: 'Графит', bg: '#121214', card: '#1E1E21', chip: '#2A2A2E', panel: '#18181B', text: '#F5F5F7', sub: '#A3A3AA', track: '#2F2F34', dock: 'rgba(40,40,44,.84)', line: 'rgba(255,255,255,.08)' },
   amoled: { name: 'Чёрная', bg: '#000', card: '#161618', chip: '#232326', panel: '#0C0C0D', text: '#F5F5F7', sub: '#A3A3AA', track: '#29292D', dock: 'rgba(30,30,33,.86)', line: 'rgba(255,255,255,.1)' },
@@ -252,6 +252,8 @@ function panel() {
    <p class="hint" style="margin-top:-8px">«Остров Phenix» — чёрная капсула: заряд телефона, файлы, буфер, камера и микрофон; нажмите на неё — откроются быстрые кнопки, в играх на весь экран прячется сама. «Уведомления Windows» — те же события системными уведомлениями у часов.</p>
    ${L.island === 'phenix' || L.island === 'both' ? `<div style="display:flex;flex-direction:column;gap:10px"><span style="font-size:13px;font-weight:600;color:var(--sub)">Где остров</span><div style="display:flex;gap:8px">${ISTYLES.map(([v, n]) => `<button class="ist spring press ${v} ${L.istyle === v ? 'sel' : ''}" data-act="istyle" data-v="${v}" aria-pressed="${L.istyle === v}"><span class="scr"><span class="cap"></span>${v === 'clock' ? '<span class="bar"><i></i></span>' : ''}</span>${n}</button>`).join('')}</div></div>
    <p class="hint" style="margin-top:-8px">Вид можно сменить и в меню значка Phenix у часов → «Остров».</p>` : ''}
+   ${g('Текст, скопированный на компьютере', [[true, 'Сразу на телефон'], [false, 'Только по кнопке']].map(([v, n]) => `<button class="chip spring press ${L.clipAuto === v ? 'sel' : ''}" data-act="clipauto" data-v="${v}" aria-pressed="${L.clipAuto === v}">${n}</button>`).join(''))}
+   <p class="hint" style="margin-top:-8px">Пароли, которые менеджер паролей пометил как секретные, сами не отправляются. Пароль, скопированный из обычного текста, Phenix отличить не может.</p>
    <button class="btn spring press" data-act="pair" style="text-align:left">Подключить другой телефон (QR или код)</button>
    <p class="hint" style="margin-top:-8px">Подключённые телефоны Phenix запоминает: после обрыва связи они находят компьютер сами, без нового кода.</p>
    <div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:13px;font-weight:600;color:var(--sub)">Связь вне дома (через интернет)</span>
@@ -300,9 +302,26 @@ function picker(slot) {
 const closeModal = () => { $('#modal').classList.remove('on'); $('#scrim').classList.remove('on'); clearInterval(pairT); pairOpen = false; };
 // ---------- подключение телефона: QR и код прямо в окне ----------
 let pairT = null, pairOpen = false;
+let pairD = null;
+const openModal = () => { $('#modal').classList.add('on'); $('#scrim').classList.add('on'); };
+// приложения на телефоне ещё нет: отдельный экран, чтобы не перепутать два QR-кода
+function showApk() {
+  if (!pairD || !pairD.apk_qr) return;
+  clearInterval(pairT);
+  $('#modal').innerHTML = `<div style="display:flex;gap:26px;align-items:center">
+   <img src="${pairD.apk_qr}" alt="QR-код для скачивания Phenix на телефон" style="width:220px;height:220px;border-radius:18px;background:#fff;flex:none;image-rendering:pixelated">
+   <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+    <div style="font-size:21px;font-weight:600">Установите Phenix на телефон</div>
+    <div class="hint" style="margin:0">Наведите обычную камеру телефона на этот код и откройте ссылку: скачается файл Phenix.apk.</div>
+    <div class="hint" style="margin:0">Откройте файл и нажмите «Установить». Если Android спросит, разрешите установку из браузера.</div>
+    <div class="hint" style="margin:0">Нужен Android 13 или новее.</div>
+    <div><button class="btn pri spring press" data-act="pairback">Приложение установлено</button></div>
+   </div></div>`;
+  openModal();
+}
 function showPair(d) {
   if (!d || !d.qr) return;
-  clearInterval(pairT); pairOpen = true;
+  clearInterval(pairT); pairOpen = true; pairD = d;
   $('#modal').innerHTML = `<div style="display:flex;gap:26px;align-items:center">
    <img src="${d.qr}" alt="QR-код для подключения телефона" style="width:220px;height:220px;border-radius:18px;background:#fff;flex:none;image-rendering:pixelated">
    <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
@@ -311,14 +330,15 @@ function showPair(d) {
     <div class="hint" style="margin:0">Без камеры: «Ввести код» на телефоне. Телефон и компьютер должны быть в одной сети Wi‑Fi.</div>
     <div style="font-size:40px;font-weight:700;letter-spacing:6px;font-variant-numeric:tabular-nums;user-select:text" aria-label="Код подключения">${esc(d.code)}</div>
     <div class="hint" id="pairLeft" style="margin:0"></div>
-    <div style="display:flex;gap:8px"><button class="btn spring press" data-act="pair">Новый код</button><button class="btn spring press" data-act="pairclose" style="background:transparent;color:var(--sub)">Закрыть</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ${d.first ? 'pri' : ''} spring press" data-act="getapk">Скачать приложение</button><button class="btn spring press" data-act="pair">Новый код</button><button class="btn spring press" data-act="pairclose" style="background:transparent;color:var(--sub)">Закрыть</button></div>
    </div></div>`;
   const tick = () => { const left = Math.round(d.until - Date.now() / 1000), el = $('#pairLeft'); if (!el) return;
     el.textContent = left > 0 ? `Код действует ещё ${Math.ceil(left / 60)} мин. QR и код одноразовые.` : 'Код устарел — нажмите «Новый код».'; };
   tick(); pairT = setInterval(tick, 5000);
-  $('#modal').classList.add('on'); $('#scrim').classList.add('on');
+  openModal();
 }
 
+const OFFLINE = 'Телефон не на связи — откройте на нём Phenix';
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('[data-go],[data-act],[data-set],[data-pick],[data-choose],[data-open],[data-nav],[data-aout],[data-amon],[data-ainp],[data-amute],[data-amain]'); if (!t) return;
   if (t.dataset.amain != null) { const r = await call('audio_set', null, null, null, null, null, !L.audio.main); if (r) L.audio = r; render(); return toast(r && r.err_main ? r.err_main : L.audio.main ? 'Звуки идут в обычный микрофон' : 'Прежний микрофон возвращён'); }
@@ -331,11 +351,14 @@ document.addEventListener('click', async (e) => {
   if (t.dataset.pick != null) return picker(+t.dataset.pick);
   if (t.dataset.choose) { if (pickFor === 'big') S.big = t.dataset.choose; else S.slots[pickFor] = t.dataset.choose; save(); closeModal(); return render(); }
   if (t.dataset.open) return call('open_file', t.dataset.open);
-  if (t.dataset.nav) return call('phone_nav', t.dataset.nav);
+  if (t.dataset.nav) { if (await call('phone_nav', t.dataset.nav) === false) toast(OFFLINE); return; }
   const a = t.dataset.act;
   if (a === 'pickbig') picker('big');
   else if (a === 'pair') showPair(await call('pair'));
   else if (a === 'pairclose') closeModal();
+  else if (a === 'getapk') showApk();
+  else if (a === 'pairback') showPair(pairD);
+  else if (a === 'clipauto') { const v = await call('clip_auto', t.dataset.v === 'true'); if (v != null) L.clipAuto = v; panel(); toast(L.clipAuto ? 'Скопированный текст сразу уходит на телефон' : 'Текст уходит только по кнопке «Буфер обмена»'); }
   else if (a === 'update') { L.upd = await call('update_install') || L.upd; render(); if (L.upd && !L.upd.new && !L.upd.busy) toast(L.upd.err || 'У вас последняя версия'); }
   else if (a === 'relay') { const r = await call('relay_set', $('#relayUrl').value); if (r && r.err) return toast(r.err); L.relay = r; render(); toast(r && r.url ? 'Адрес сервера сохранён' : 'Только домашняя сеть'); setTimeout(async () => { L.relay = await call('relay_get') || L.relay; render(); }, 4000); }
   else if (a === 'forget') { if (confirm('Забыть все подключённые телефоны? Подключить их снова можно будет по QR или коду.')) showPair(await call('forget_phones')); }
@@ -343,13 +366,14 @@ document.addEventListener('click', async (e) => {
   else if (a === 'istyle') { L.istyle = t.dataset.v; panel(); const v = await call('island_style', L.istyle); if (v) L.istyle = v; toast({ float: 'Остров — капсулой под краем экрана', notch: 'Остров — вырезом у верхнего края', clock: 'Остров — у часов на панели задач' }[L.istyle]); }
   else if (a === 'reset') { Object.assign(S, DEF); save(); applyTheme(); render(); }
   else if (a === 'folder') call('open_folder');
-  else if (a === 'file') { const n = await call('send_file'); if (n) toast(`Отправляю на телефон: ${n}`); }
-  else if (a === 'clip') { await call('send_clip'); toast('Буфер обмена отправлен на телефон'); }
-  else if (a === 'ring') { await call('phone', 'ring'); toast('Телефон звонит'); }
-  else if (a === 'silent') { await call('phone', 'silent'); toast('Звук на телефоне выключен'); }
+  else if (a === 'file') { const n = await call('send_file'); if (n) toast(L.online ? `Отправляю на телефон: ${n}` : `Отправлю, когда телефон подключится: ${n}`); }
+  else if (a === 'clip') { const r = await call('send_clip'); toast(r === 'ok' ? 'Текст отправлен на телефон' : r === 'empty' ? 'В буфере нет текста — сначала скопируйте его' : OFFLINE); }
+  else if (a === 'ring') toast(await call('phone', 'ring') ? 'Звоню на телефон' : OFFLINE);
+  else if (a === 'silent') toast(await call('phone', 'silent') ? 'Выключаю звук на телефоне' : OFFLINE);
   else if (a === 'mirror' || a === 'cam' || a === 'mic') {
     const key = a === 'mirror' ? 'mirrorOn' : a; const on = !L[key];
-    await call('request', a, on); toast(on ? 'Подтвердите на телефоне' : 'Выключаю'); if (!on) { L[key] = false; if (a === 'mirror') L.mirror = null; render(); }
+    if (!await call('request', a, on) && on) return toast(OFFLINE);
+    toast(on ? 'Подтвердите на телефоне' : 'Выключаю'); if (!on) { L[key] = false; if (a === 'mirror') L.mirror = null; render(); }
   }
 });
 $('#scrim').addEventListener('click', closeModal);
@@ -381,7 +405,7 @@ window.phenix = {
     else if (type === 'mirror') { L.mirror = d; L.mirrorOn = true; const img = $('#mirror'); if (img) img.src = d; else if (L.view === 'phone') render(); }
     else if (type === 'show') { L.view = d.view || L.view; render(); }
     else if (type === 'pair') showPair(d);
-    else if (type === 'drop_result') toast(d.n ? (d.n === 1 ? `Отправляю на телефон: ${d.name}` : `Отправляю на телефон файлов: ${d.n}`) : 'Папки не отправляются — перетащите сами файлы');
+    else if (type === 'drop_result') toast(d.n ? (L.online ? 'Отправляю на телефон' : 'Отправлю, когда телефон подключится') + (d.n === 1 ? `: ${d.name}` : `, файлов: ${d.n}`) : 'Папки не отправляются — перетащите сами файлы');
     else if (type === 'island_style') { L.istyle = d.style; panel(); }
     else if (type === 'island_mode') { L.island = d.mode; panel(); }
     else if (type === 'audio') { L.audio = d; if (L.view === 'phone') render(); }
@@ -403,7 +427,7 @@ document.addEventListener('load', (e) => {
 // громкость голоса для других: подпись сразу, сохранение — когда отпустили ползунок
 document.addEventListener('input', (e) => { if (e.target.matches('[data-again]')) { const v = $('[data-again-v]'); if (v) v.textContent = e.target.value + '%'; } });
 document.addEventListener('change', async (e) => { if (e.target.matches('[data-again]')) { L.audio = await call('audio_set', null, null, +e.target.value) || L.audio; } });
-window.addEventListener('pywebviewready', async () => { call('ready'); call('audio').then((d) => { if (d) L.audio = d; }); const v = await call('island_mode'); if (v) L.island = v; L.relay = await call('relay_get'); L.upd = await call('update_state'); const st = await call('island_style'); if (st) L.istyle = st; panel(); });
+window.addEventListener('pywebviewready', async () => { call('ready'); call('audio').then((d) => { if (d) L.audio = d; }); const v = await call('island_mode'); if (v) L.island = v; const ca = await call('clip_auto'); if (ca != null) L.clipAuto = ca; L.relay = await call('relay_get'); L.upd = await call('update_state'); const st = await call('island_style'); if (st) L.istyle = st; panel(); });
 </script>
 </body>
 </html>

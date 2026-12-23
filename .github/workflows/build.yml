@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    branches: ["fix/**"]   # пробная сборка: файлы в Actions, без выпуска
 
 permissions:
   contents: write
@@ -118,6 +119,7 @@ jobs:
 
   release:
     name: Выложить в Releases
+    if: github.ref_type == 'tag' || github.ref_name == 'main'   # из других веток — только пробная сборка, без выпуска
     needs: [windows, android]
     runs-on: ubuntu-latest
     steps:
