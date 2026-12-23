@@ -105,6 +105,9 @@ jobs:
       - name: Ключ подписи (если задан в секретах)
         if: env.KS != ''
         run: echo "$KS" | base64 -d > $RUNNER_TEMP/phenix.jks && echo "PHENIX_KEYSTORE=$RUNNER_TEMP/phenix.jks" >> $GITHUB_ENV
+      - name: Без постоянного ключа не выпускаем   # иначе телефоны не смогут обновиться: подпись каждый раз новая
+        if: env.KS == '' && (github.ref_type == 'tag' || github.ref_name == 'main')
+        run: echo "::error::Добавьте секреты PHENIX_KEYSTORE_B64 и PHENIX_KS_PASS (см. README, «Ключ подписи Android»)"; exit 1
       - name: Phenix.apk
         working-directory: android
         env:
@@ -114,6 +117,8 @@ jobs:
           IFS=. read -r a b c <<< "$v"; code=$(( a * 1000000 + b * 1000 + ${c:-0} ))
           gradle assembleRelease --no-daemon -PvName="$v" -PvCode="$code"
           cp app/build/outputs/apk/release/app-release.apk ../Phenix.apk
+          cert=$("$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs ../Phenix.apk); echo "$cert"
+          if [ -n "$KS" ] && ! grep -q "CN=Phenix" <<< "$cert"; then echo "::error::APK подписан не ключом Phenix"; exit 1; fi
       - uses: actions/upload-artifact@v4
         with: { name: Phenix-apk, path: Phenix.apk }
 
@@ -141,6 +146,8 @@ jobs:
           body: |
             **Phenix-Setup.exe** — установщик для Windows (камера Phenix Camera, по желанию драйвер микрофона через интернет).
             **Phenix.apk** — приложение для телефона: откройте файл на телефоне и нажмите «Установить».
+
+            Если на телефоне стоит Phenix 1.0.31 или старше, один раз удалите его, поставьте новый и подключите заново по QR: сменился ключ подписи. Дальше обновления ставятся поверх.
           files: |
             Phenix-Setup.exe
             Phenix.apk

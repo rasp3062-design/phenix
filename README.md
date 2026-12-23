@@ -35,4 +35,5 @@ android/SecureLink.kt — ядро: connect(ctx, identity, pairing) -> Session; 
 
 ## Ключ подписи Android
 Секреты репозитория (Settings → Secrets and variables → Actions):
-`PHENIX_KEYSTORE_B64` — ключ в base64, `PHENIX_KS_PASS` — пароль. Без них APK подписывается временным ключом.
+`PHENIX_KEYSTORE_B64` — ключ в base64, `PHENIX_KS_PASS` — пароль. Создать ключ: `powershell -ExecutionPolicy Bypass -File android/make-key.ps1`.
+Ключ один навсегда: с другим ключом телефоны не обновятся. Без секретов релиз не выпускается, а пробная сборка подписывается временным ключом.
