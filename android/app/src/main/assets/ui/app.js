@@ -136,15 +136,44 @@ const designGroups = (full) => {
   return groups(g);
 };
 
+// ---------- включение компьютера (Wake-on-LAN) ----------
+const WAKE = { until: 0, msg: '', help: false };
+let wakeT;
+const wakeOn = () => !L.online && Date.now() < WAKE.until;
+const WAKE_HELP = `Что проверить, если компьютер не включается:<br>
+  1. Телефон подключён к домашнему Wi‑Fi, к той же сети, что и компьютер.<br>
+  2. Компьютер подключён к роутеру кабелем и не отключён от розетки. По Wi‑Fi большинство компьютеров можно только разбудить из сна.<br>
+  3. В BIOS включено «Wake on LAN» (или «Power On By PCI‑E»), а «ErP» выключено.<br>
+  4. Windows → Диспетчер устройств → сетевая карта → «Управление электропитанием»: разрешено выводить компьютер из ждущего режима.<br>
+  5. Windows → Электропитание → «Действия кнопок питания»: «Быстрый запуск» выключен.<br>
+  Если компьютер включился, но связи нет, войдите в Windows: Phenix запускается после входа.`;
+function wakeCard() {
+  const on = wakeOn();
+  return `<button class="btn pri spring press" data-act="wake" ${on ? 'disabled' : ''}>${on ? 'Сигнал отправлен, жду компьютер…' : 'Включить компьютер'}</button>
+  ${WAKE.msg ? `<p class="hint" role="status">${WAKE.msg}</p>` : ''}${WAKE.help ? `<div class="card hint" style="margin:0">${WAKE_HELP}</div>` : ''}`;
+}
+function wakeStop(msg, help) { clearTimeout(wakeT); Object.assign(WAKE, { until: 0, msg: msg || '', help: !!help }); }
+function wakeEvent(r) {
+  if (L.online) return wakeStop();
+  if (r === 'sent') {
+    clearTimeout(wakeT);
+    Object.assign(WAKE, { until: Date.now() + 120000, msg: 'Обычно это занимает около минуты. Если Windows спросит пароль, войдите: Phenix запускается после входа.', help: false });
+    wakeT = setTimeout(() => { wakeStop('Компьютер не вышел на связь за 2 минуты.', true); if (L.view === 'setup') render(); }, 120000);
+  } else wakeStop(r === 'nowifi' ? 'Подключите телефон к домашнему Wi‑Fi: через мобильный интернет выключенный компьютер не включить.' : 'Телефон ещё не знает адрес компьютера. Включите компьютер один раз сами и дождитесь связи.');
+  if (L.view === 'setup') render();
+}
+
 function vSetup() {
   if (L.paired && L.notPaired) return `<h1>Компьютер не узнаёт телефон</h1>
   <p class="hint" style="font-size:15px">Код устарел или этот телефон удалили из подключённых. Откройте Phenix на ПК → «Подключить телефон» и отсканируйте QR или введите код.</p>
   <button class="btn pri spring press" data-act="pair">Сканировать QR-код</button>
   <button class="btn spring press" data-act="code">Ввести код</button>
   <div class="label">Оформление</div>${designGroups(false)}`;
-  return `<h1>${L.paired ? 'Ищу компьютер…' : 'Подключите компьютер'}</h1>
+  const can = L.paired && !!(N.canWake && N.canWake());
+  return `<h1>${wakeOn() ? 'Включаю компьютер…' : L.paired ? 'Ищу компьютер…' : 'Подключите компьютер'}</h1>
   <p class="hint" style="font-size:15px">${L.paired ? 'Телефон и компьютер помнят друг друга — связь вернётся сама, как только оба будут в одной сети Wi‑Fi. Проверьте, что Phenix запущен на компьютере (значок у часов).' : '1. На компьютере откройте <b style="color:var(--text);user-select:text;overflow-wrap:anywhere">github.com/rasp3062-design/phenix/releases</b> и установите Phenix-Setup.exe.<br>2. Отсканируйте здесь QR-код, который покажет компьютер.'}</p>
-  <button class="btn pri spring press" data-act="pair">${L.paired ? 'Подключить заново (QR)' : 'Сканировать QR-код'}</button>
+  ${can ? wakeCard() : ''}
+  <button class="btn ${can ? '' : 'pri '}spring press" data-act="pair">${L.paired ? 'Подключить заново (QR)' : 'Сканировать QR-код'}</button>
   <button class="btn spring press" data-act="code">Ввести код</button>
   <div class="label">Оформление</div>${designGroups(false)}`;
 }
@@ -387,6 +416,7 @@ document.addEventListener('click', (e) => {
   if (t.dataset.media) { const k = t.dataset.media, on = !L.media[k]; vib(10); N.media(k, on); if (!on) { L.media[k] = false; render(); } return; }
   const a = t.dataset.act;
   if (a === 'pair') N.pair();
+  else if (a === 'wake') { vib(20); N.wake(); }
   else if (a === 'code') { Object.assign(CODE, { val: '', msg: '', busy: false, bad: false }); go('code'); setTimeout(() => { const i = $('#pcode'); if (i) i.focus(); }, 350); }
   else if (a === 'codego') codeGo();
   else if (a === 'codeback') go(L.online ? 'design' : 'setup');
@@ -454,12 +484,13 @@ window.phenix = {
     else if (type === 'status') {
       const was = L.online; L.online = !!d.online; if (d.host) L.host = d.host;
       if (d.json) L.m = JSON.parse(d.json);
-      if (L.online) { L.paired = true; L.notPaired = false; }
+      if (L.online) { L.paired = true; L.notPaired = false; wakeStop(); }
       if (was !== L.online) { render(); island(L.online ? L.host + ' на связи' : 'Компьютер отключился'); }
       else live();
       Standby.update && Standby.update(L);
     }
-    else if (type === 'paired') { L.paired = true; L.notPaired = false; render(); }
+    else if (type === 'wake') wakeEvent(d.r);
+    else if (type === 'paired') { wakeStop(); L.paired = true; L.notPaired = false; render(); }
     else if (type === 'link') { const np = d.err === 'notpaired'; if (np !== !!L.notPaired) { L.notPaired = np; if (!L.online) render(); } }
     else if (type === 'clip') { L.clip = d.text; const ta = $('#clipText'); if (ta) ta.value = d.text; island('Буфер с ПК получен'); }
     else if (type === 'file') {

@@ -213,7 +213,7 @@ class SyncService : Service() {
                 val m = JSONObject(String(data))
                 when (m.optString("t")) {
                     "file_ok" -> FileOut.result(m.optString("id"), m.optBoolean("ok"))
-                    "hello" -> { FileOut.hello(epoch, m.optInt("fack") == 1); saveRelay(m); Island.online(true, m.optString("host", "Компьютер")); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер"))) }
+                    "hello" -> { FileOut.hello(epoch, m.optInt("fack") == 1); saveRelay(m); Wake.save(this, m); Island.online(true, m.optString("host", "Компьютер")); sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true).putExtra("hello", true).putExtra("host", m.optString("host", "Компьютер"))) }
                     "status" -> Island.status(m).let { sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra("online", true)
                         .putExtra("host", m.optString("host", "Компьютер")).putExtra("json", m.toString())) }
                     "ack" -> {

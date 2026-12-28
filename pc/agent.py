@@ -6,7 +6,7 @@
 Удалённый режим (необязательно): SYNC_SERVER=wss://sync.example.com SYNC_TOKEN=токен-реле
 Защита: Ed25519 (кто есть кто) + X25519 (одноразовые ключи сессии) + HKDF + ChaCha20-Poly1305.
 Реле видит только шифротекст. Локально и через реле действует один и тот же протокол."""
-import asyncio, base64, hashlib, hmac, json, os, platform, re, secrets, socket, struct, subprocess, sys, time
+import asyncio, base64, hashlib, hmac, ipaddress, json, os, platform, re, secrets, socket, struct, subprocess, sys, time
 from pathlib import Path
 import ctypes, logging, random, shutil, threading
 if sys.stdout is None: sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # .exe без консоли
@@ -374,9 +374,26 @@ def clip_secret():
 
 def clip_seq(): return ctypes.windll.user32.GetClipboardSequenceNumber() if OS == "Windows" else 0
 
+def wake_targets():
+    """MAC и широковещательный адрес сетевых карт в домашней сети: по ним телефон включит выключенный ПК (Wake-on-LAN)."""
+    out, main = [], local_ip()
+    try:
+        stats = psutil.net_if_stats()
+        for name, addrs in psutil.net_if_addrs().items():
+            if not (name in stats and stats[name].isup): continue
+            mac = next((a.address.replace("-", ":").lower() for a in addrs if a.family == psutil.AF_LINK), "")
+            if not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", mac) or mac == "00:00:00:00:00:00": continue
+            for a in addrs:
+                if a.family != socket.AF_INET or not a.netmask: continue
+                net = ipaddress.ip_interface(f"{a.address}/{a.netmask}")
+                if not net.ip.is_private or net.ip.is_link_local or net.ip.is_loopback: continue
+                out.append((a.address != main, {"mac": mac, "bc": str(net.network.broadcast_address)}))
+    except Exception as e: log(f"wol: {type(e).__name__}")   # без этого списка связь всё равно работает
+    return [t for _, t in sorted(out, key=lambda x: x[0])][:4]   # первой — карта, через которую ПК в сети
+
 def hello():
-    """Первое сообщение телефону. relay — сервер для связи вне дома, fack — подтверждаем каждый принятый файл."""
-    return {"t": "hello", "host": platform.node(), "boot": psutil.boot_time(), "relay": RELAY, "rt": RTOKEN, "fack": 1}
+    """Первое сообщение телефону. relay — сервер для связи вне дома, fack — подтверждаем каждый принятый файл, wol — как включить этот ПК."""
+    return {"t": "hello", "host": platform.node(), "boot": psutil.boot_time(), "relay": RELAY, "rt": RTOKEN, "fack": 1, "wol": wake_targets()}
 
 async def command(sess, m):
     cid, a = str(m.get("id", ""))[:40], m.get("a")

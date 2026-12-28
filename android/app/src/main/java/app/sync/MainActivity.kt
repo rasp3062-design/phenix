@@ -263,6 +263,13 @@ class MainActivity : AppCompatActivity() {
             } }
         }
         @JavascriptInterface fun cmd(a: String): String = SyncService.command(a)
+        /** Знает ли телефон, как включить этот ПК (адреса приходят при первой связи с новым Phenix на ПК). */
+        @JavascriptInterface fun canWake(): Boolean = Wake.known(this@MainActivity)
+        /** Включить выключенный ПК. Ответ — событие wake: sent · nowifi · unknown. */
+        @JavascriptInterface fun wake() { Thread {
+            SyncService.start(this@MainActivity)
+            emit("wake", JSONObject().put("r", runCatching { Wake.start(this@MainActivity) }.getOrDefault("nowifi")))
+        }.start() }
         @JavascriptInterface fun pickFile() = runOnUiThread { pickToSend.launch("*/*") }
         @JavascriptInterface fun pair() = runOnUiThread { scanQr.launch(Intent(this@MainActivity, QrScanActivity::class.java)) }
         /** Вход по коду из 6 цифр с экрана Phenix на ПК. Ответ — событие pair_code. */
