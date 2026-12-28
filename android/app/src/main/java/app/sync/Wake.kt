@@ -15,7 +15,8 @@ import java.net.InetAddress
 /**
  * Включение компьютера (Wake-on-LAN): «магический пакет» в домашнюю сеть с MAC-адресом ПК.
  * Адреса ПК сам присылает при каждой связи (hello.wol); храним их вместе с сопряжением — у нового ПК они свои.
- * Работает только из одной сети с ПК: выключенный компьютер к серверу не подключён.
+ * Не из дома: тот же пакет уходит на адрес роутера (home), а роутер по правилу проброса порта отдаёт его ПК.
+ * Через сервер Phenix нельзя: выключенный компьютер к нему не подключён.
  */
 object Wake {
     private const val TRY_MS = 120_000L
@@ -35,6 +36,30 @@ object Wake {
         val p = JSONObject(prefs(ctx).getString("pairing", null) ?: return)
         if (p.optJSONArray("wol")?.toString() != w.toString()) prefs(ctx).edit().putString("pairing", p.put("wol", w).toString()).apply()
     }
+
+    /** Домашний адрес из настроек: «имя[:порт]», порт по умолчанию 9. null — не похоже на адрес. */
+    fun parseHome(s: String): Pair<String, Int>? {
+        val m = Regex("""([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\d{1,5}))?""").matchEntire(s.trim().substringAfter("://").trimEnd('/')) ?: return null
+        val port = m.groupValues[2].ifEmpty { "9" }.toInt()
+        return if ('.' in m.groupValues[1] && port in 1..65535) m.groupValues[1] to port else null
+    }
+    fun home(ctx: Context): String = prefs(ctx).getString("wake_home", "") ?: ""
+    /** Пустая строка — включать только из дома. false — адрес не подошёл, прежний остался. */
+    fun setHome(ctx: Context, s: String): Boolean {
+        val v = if (s.isBlank()) "" else parseHome(s)?.let { "${it.first}:${it.second}" } ?: return false
+        prefs(ctx).edit().putString("wake_home", v).apply(); return true
+    }
+
+    /** Пакеты на роутер через любой интернет. false — адрес не задан или не найден. */
+    private fun sendHome(ctx: Context, list: JSONArray): Boolean = runCatching {
+        val (host, port) = parseHome(home(ctx)) ?: return false
+        val a = InetAddress.getAllByName(host).firstOrNull { it is Inet4Address } ?: return false   // каждый раз заново: домашний IP меняется
+        var sent = false
+        DatagramSocket().use { s ->
+            for (i in 0 until list.length()) packet(list.optJSONObject(i)?.optString("mac") ?: "")?.let { s.send(DatagramPacket(it, it.size, a, port)); sent = true }
+        }
+        sent
+    }.getOrDefault(false)
 
     /** 6 байт FF и 16 раз MAC. */
     fun packet(mac: String): ByteArray? {
@@ -82,19 +107,20 @@ object Wake {
     /** Только цифровой адрес: имя ушло бы в DNS. */
     private fun ip(s: String) = s.takeIf { Regex("""\d{1,3}(\.\d{1,3}){3}""").matches(it) }?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
 
-    /** Включить ПК. Две минуты повторяем пакет и ищем компьютер. Ответ: sent · nowifi · unknown. Не из главного потока. */
+    /** Включить ПК. Две минуты повторяем пакет и ищем компьютер. Ответ: sent · remote (только через интернет) · nohome (домашний адрес не найден) · nowifi · unknown. Не из главного потока. */
     @Synchronized fun start(ctx: Context): String {
         val c = ctx.applicationContext
         val list = targets(c) ?: return "unknown"
-        if (!send(c, list)) return "nowifi"
+        val lan = send(c, list); val far = sendHome(c, list)
+        if (!lan && !far) return if (home(c).isEmpty()) "nowifi" else "nohome"
         until = SystemClock.elapsedRealtime() + TRY_MS
         if (worker?.isAlive != true) worker = Thread({
             while (!SyncService.isOnline() && SystemClock.elapsedRealtime() < until) {
                 SyncService.kick()                                  // не ждать паузу до 30 с: ПК может появиться в любой момент
                 runCatching { Thread.sleep(4000) }
-                if (!SyncService.isOnline()) runCatching { send(c, targets(c) ?: list) }
+                if (!SyncService.isOnline()) runCatching { val t = targets(c) ?: list; send(c, t); sendHome(c, t) }
             }
         }, "phenix-wake").apply { isDaemon = true; start() }
-        return "sent"
+        return if (lan) "sent" else "remote"
     }
 }

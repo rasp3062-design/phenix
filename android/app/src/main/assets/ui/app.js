@@ -147,19 +147,36 @@ const WAKE_HELP = `Что проверить, если компьютер не �
   4. Windows → Диспетчер устройств → сетевая карта → «Управление электропитанием»: разрешено выводить компьютер из ждущего режима.<br>
   5. Windows → Электропитание → «Действия кнопок питания»: «Быстрый запуск» выключен.<br>
   Если компьютер включился, но связи нет, войдите в Windows: Phenix запускается после входа.`;
+const WAKE_FAR = `<br><b>Если вы не дома:</b> проверьте в роутере правило для порта UDP и что внешний IP настоящий («белый»). После полного выключения роутер может забыть компьютер, из сна он включается надёжнее.`;
+const homeAddr = () => (N.wakeHomeSet && N.wakeHome && N.wakeHome()) || '';
+/** Настройка включения не из дома: адрес роутера. */
+function wakeSheet() {
+  sheet(`<div style="display:flex;flex-direction:column;gap:12px;padding:0 4px">
+   <b style="font-size:19px">Включение не из дома</b>
+   <span class="hint" style="margin:0">Телефон пошлёт сигнал на домашний роутер, а роутер передаст его компьютеру. Один раз настройте роутер:</span>
+   <span class="hint" style="margin:0">1. Закрепите за компьютером постоянный IP в домашней сети.<br>
+   2. Добавьте проброс порта: внешний порт UDP 40009 → IP компьютера, порт 9.<br>
+   3. Включите DDNS, чтобы у дома было постоянное имя. Внешний IP должен быть «белым»: если его нет, закажите у провайдера.</span>
+   <input id="wakeHome" class="codein" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" style="font-size:17px;letter-spacing:0" placeholder="myhome.ddns.net:40009" value="${esc(homeAddr())}" aria-label="Адрес домашнего роутера">
+   <span class="hint" id="wakeHomeMsg" role="status" style="margin:0">Пустое поле — включать только из дома.</span>
+   <button class="btn pri spring press" data-act="wakesave">Сохранить</button>
+   <span class="hint" style="margin:0">Уходя, лучше отправлять компьютер в сон: он просыпается надёжнее, и Phenix сразу на связи. После полного выключения Phenix запустится только после входа в Windows.</span>
+  </div>`);
+}
 function wakeCard() {
   const on = wakeOn();
   return `<button class="btn pri spring press" data-act="wake" ${on ? 'disabled' : ''}>${on ? 'Сигнал отправлен, жду компьютер…' : 'Включить компьютер'}</button>
-  ${WAKE.msg ? `<p class="hint" role="status">${WAKE.msg}</p>` : ''}${WAKE.help ? `<div class="card hint" style="margin:0">${WAKE_HELP}</div>` : ''}`;
+  ${WAKE.msg ? `<p class="hint" role="status">${WAKE.msg}</p>` : ''}${WAKE.help ? `<div class="card hint" style="margin:0">${WAKE_HELP}${homeAddr() ? WAKE_FAR : ''}</div>` : ''}
+  ${N.wakeHomeSet ? `<button class="btn spring press" data-act="wakehome">${homeAddr() ? 'Включение не из дома: настроено' : 'Настроить включение не из дома'}</button>` : ''}`;
 }
 function wakeStop(msg, help) { clearTimeout(wakeT); Object.assign(WAKE, { until: 0, msg: msg || '', help: !!help }); }
 function wakeEvent(r) {
   if (L.online) return wakeStop();
-  if (r === 'sent') {
+  if (r === 'sent' || r === 'remote') {
     clearTimeout(wakeT);
-    Object.assign(WAKE, { until: Date.now() + 120000, msg: 'Обычно это занимает около минуты. Если Windows спросит пароль, войдите: Phenix запускается после входа.', help: false });
+    Object.assign(WAKE, { until: Date.now() + 120000, msg: (r === 'remote' ? 'Сигнал ушёл через интернет на домашний роутер. ' : '') + 'Обычно это занимает около минуты. Если Windows спросит пароль, войдите: Phenix запускается после входа.', help: false });
     wakeT = setTimeout(() => { wakeStop('Компьютер не вышел на связь за 2 минуты.', true); if (L.view === 'setup') render(); }, 120000);
-  } else wakeStop(r === 'nowifi' ? 'Подключите телефон к домашнему Wi‑Fi: через мобильный интернет выключенный компьютер не включить.' : 'Телефон ещё не знает адрес компьютера. Включите компьютер один раз сами и дождитесь связи.');
+  } else wakeStop(r === 'nowifi' ? 'Подключите телефон к домашнему Wi‑Fi. Чтобы включать через мобильный интернет, настройте включение не из дома.' : r === 'nohome' ? 'Домашний адрес не найден. Проверьте интернет на телефоне и адрес в настройке «Включение не из дома».' : 'Телефон ещё не знает адрес компьютера. Включите компьютер один раз сами и дождитесь связи.');
   if (L.view === 'setup') render();
 }
 
@@ -260,6 +277,7 @@ function vRemote() {
     <span><b style="display:block;font-size:16px">${r.name}</b><span style="font-size:12px;color:var(--sub)">${r.hint}</span></span></button>`).join('')}</div>
   ${op ? `<div class="card" style="display:flex;flex-direction:column;gap:12px" role="status"><b>${op.kind === 'restart' ? 'Перезагрузка компьютера' : 'Выключение компьютера'}</b>${steps}</div>` : ''}
   <button class="btn spring press" data-act="cancel" style="color:var(--sub)">Отменить выключение</button>
+  ${N.canWake && N.canWake() && N.wakeHomeSet ? `<button class="navcard spring press" data-act="wakehome"><span class="fic">${svg(I.power)}</span><span style="flex:1"><b style="display:block;font-size:15px">Включение не из дома</b><span class="hint" style="margin:0">${homeAddr() ? 'Настроено: ' + esc(homeAddr()) : 'Настройте заранее, пока вы дома'}</span></span></button>` : ''}
   <div class="card" style="display:flex;flex-direction:column;gap:12px"><b style="font-size:16px">Музыка и громкость компьютера</b>
    <div class="keys">${MKEYS.map(([k, n, ic]) => `<button class="spring press" data-key="${k}" aria-label="${n}">${svg(ic, 22)}</button>`).join('')}</div>
    <span class="hint" style="margin:0">Работает в любом плеере, браузере, YouTube и Spotify на ПК</span></div>
@@ -417,6 +435,11 @@ document.addEventListener('click', (e) => {
   const a = t.dataset.act;
   if (a === 'pair') N.pair();
   else if (a === 'wake') { vib(20); N.wake(); }
+  else if (a === 'wakehome') wakeSheet();
+  else if (a === 'wakesave') {
+    if (N.wakeHomeSet($('#wakeHome').value)) { const h = homeAddr(); closeSheet(); render(); island(h ? 'Сохранено: ' + h : 'Включение только из дома'); }
+    else { const m = $('#wakeHomeMsg'); m.textContent = 'Не похоже на адрес. Пример: myhome.ddns.net:40009'; m.style.color = 'var(--red)'; vib(30); }
+  }
   else if (a === 'code') { Object.assign(CODE, { val: '', msg: '', busy: false, bad: false }); go('code'); setTimeout(() => { const i = $('#pcode'); if (i) i.focus(); }, 350); }
   else if (a === 'codego') codeGo();
   else if (a === 'codeback') go(L.online ? 'design' : 'setup');
