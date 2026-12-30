@@ -108,6 +108,10 @@ object Island {
     }
     fun cmd(a: String, stage: String, err: String) {
         val n = mapOf("lock" to "Блокировка", "sleep" to "Сон", "restart" to "Перезагрузка", "shutdown" to "Выключение", "cancel" to "Отмена")[a] ?: "Команда"
+        if (a == "cancel") {
+            if (stage == "done") show("ok", "Выключение отменено", "") else if (stage == "failed") show("off", "Отменять нечего", "Компьютер не выключается", 3000)
+            return
+        }
         when (stage) {
             "accepted" -> show("ok", "$n: компьютер получил", "")
             "scheduled" -> show("clock", "$n через 15 секунд", "Можно отменить в Phenix", 4000)

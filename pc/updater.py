@@ -100,10 +100,9 @@ class Updater:
     def install(self):
         """Скачать и поставить. Вызывается из окна или меню значка."""
         if self.busy: return self.state()
-        if not self.info:
-            try: self.info = check()
-            except Exception as e: self.err = "Нет связи с GitHub"; return self.state()
-            if not self.info: self.err = ""; return self.state()
+        try: self.info = check()   # каждый раз заново: за шесть часов могла выйти версия новее
+        except Exception as e: self.err = "Нет связи с GitHub"; return self.state()
+        if not self.info: self.err = ""; return self.state()
         self.busy, self.err = True, ""
 
         def work():

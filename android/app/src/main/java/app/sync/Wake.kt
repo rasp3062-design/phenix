@@ -22,6 +22,7 @@ object Wake {
     private const val TRY_MS = 120_000L
     @Volatile private var until = 0L
     private var worker: Thread? = null
+    private val busy = java.util.concurrent.atomic.AtomicBoolean()
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("phonesync", Context.MODE_PRIVATE)
     private fun targets(ctx: Context): JSONArray? = runCatching {
@@ -86,10 +87,13 @@ object Wake {
         }
     }
 
-    /** Разослать пакеты один раз. false — ни один не ушёл. */
-    private fun send(ctx: Context, list: JSONArray): Boolean {
-        var sent = false
-        for ((net, own) in networks(ctx)) runCatching {
+    /** Похоже ли, что телефон в сети компьютера: её адрес совпадает с тем, что прислал ПК. Не прислал — считаем, что да. */
+    fun sameNet(own: List<String>, bcs: List<String>) = bcs.isEmpty() || own.any { it in bcs }
+
+    /** Разослать пакеты один раз. null — ни один не ушёл, false — ушли, но сеть, похоже, чужая. */
+    private fun send(ctx: Context, list: JSONArray): Boolean? {
+        var sent = false; val nets = networks(ctx)
+        for ((net, own) in nets) runCatching {
             DatagramSocket().use { s ->
                 s.broadcast = true; net.bindSocket(s)
                 for (i in 0 until list.length()) {
@@ -101,26 +105,42 @@ object Wake {
                 }
             }
         }
-        return sent
+        if (!sent) return null
+        return sameNet(nets.flatMap { it.second }.mapNotNull { it.hostAddress }, (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optString("bc")?.takeIf { b -> b.isNotEmpty() } })
     }
 
     /** Только цифровой адрес: имя ушло бы в DNS. */
     private fun ip(s: String) = s.takeIf { Regex("""\d{1,3}(\.\d{1,3}){3}""").matches(it) }?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
 
-    /** Включить ПК. Две минуты повторяем пакет и ищем компьютер. Ответ: sent · remote (только через интернет) · nohome (домашний адрес не найден) · nowifi · unknown. Не из главного потока. */
-    @Synchronized fun start(ctx: Context): String {
-        val c = ctx.applicationContext
-        val list = targets(c) ?: return "unknown"
-        val lan = send(c, list); val far = sendHome(c, list)
-        if (!lan && !far) return if (home(c).isEmpty()) "nowifi" else "nohome"
-        until = SystemClock.elapsedRealtime() + TRY_MS
-        if (worker?.isAlive != true) worker = Thread({
-            while (!SyncService.isOnline() && SystemClock.elapsedRealtime() < until) {
-                SyncService.kick()                                  // не ждать паузу до 30 с: ПК может появиться в любой момент
-                runCatching { Thread.sleep(4000) }
-                if (!SyncService.isOnline()) runCatching { val t = targets(c) ?: list; send(c, t); sendHome(c, t) }
-            }
-        }, "phenix-wake").apply { isDaemon = true; start() }
-        return if (lan) "sent" else "remote"
+    /** То же, что sendHome, но не дольше пяти секунд: поиск адреса без интернета может висеть долго. */
+    private fun sendHomeQuick(ctx: Context, list: JSONArray): Boolean {
+        if (home(ctx).isEmpty()) return false
+        val t = java.util.concurrent.FutureTask { sendHome(ctx, list) }
+        Thread(t, "phenix-wake-home").apply { isDaemon = true; start() }
+        return runCatching { t.get(5, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+    }
+
+    /**
+     * Включить ПК. Две минуты повторяем пакет и ищем компьютер. Не из главного потока. Ответ:
+     * sent · remote (через интернет) · away (сеть Wi‑Fi чужая, домашний адрес не задан) · nohome (домашний адрес не найден) · nowifi · unknown · busy (уже включаем).
+     */
+    fun start(ctx: Context): String {
+        if (!busy.compareAndSet(false, true)) return "busy"
+        try {
+            val c = ctx.applicationContext
+            val list = targets(c) ?: return "unknown"
+            val lan = send(c, list); val far = sendHomeQuick(c, list)
+            if (lan == null && !far) return if (home(c).isEmpty()) "nowifi" else "nohome"
+            until = SystemClock.elapsedRealtime() + TRY_MS
+            if (worker?.isAlive != true) worker = Thread({
+                var n = 0
+                while (!SyncService.isOnline() && SystemClock.elapsedRealtime() < until) {
+                    SyncService.kick()                              // не ждать паузу до 30 с: ПК может появиться в любой момент
+                    runCatching { Thread.sleep(4000) }
+                    if (!SyncService.isOnline()) runCatching { val t = targets(c) ?: list; send(c, t); if (++n % 5 == 0) sendHome(c, t) }
+                }
+            }, "phenix-wake").apply { isDaemon = true; start() }
+            return when { lan == true -> "sent"; far -> "remote"; home(c).isNotEmpty() -> "nohome"; else -> "away" }
+        } finally { busy.set(false) }
     }
 }

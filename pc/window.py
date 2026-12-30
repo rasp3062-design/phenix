@@ -43,6 +43,7 @@ class Api:
     # Ответы: ушло ли на самом деле. Без связи окно говорит об этом, а не «готово».
     def send_clip(self): return self._app.send_clip()
     def clip_auto(self, on=None): return self._app.clip_auto(on)
+    def phones(self): return self._app.phones()
     def phone(self, what): return self._app.send_json({"t": "phone_cmd", "a": what})
     def request(self, what, on): return self._app.send_json({"t": "req", "what": what, "on": bool(on)})
     def phone_tap(self, x, y): self._app.send_json({"t": "tap", "x": float(x), "y": float(y)})
@@ -63,7 +64,7 @@ class Api:
         import webview
         paths = self._app.win.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True) or []
         for p in paths: self._app.queue_file(p)
-        return ", ".join(Path(p).name for p in paths) if paths else None
+        return {"n": len(paths), "name": Path(paths[0]).name} if paths else None
 
 
 ISLAND_KINDS = {"online", "phone", "media"}

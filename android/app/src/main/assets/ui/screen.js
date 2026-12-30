@@ -64,9 +64,9 @@ const PcScreen = (() => {
         <div id="wait" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#A3A3AA;font-size:14px;pointer-events:none">Жду картинку с компьютера…</div>
        </div>
        <div style="display:flex;align-items:center;gap:6px;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));background:#121214;overflow-x:auto">
-        <button data-s="close" aria-label="Закрыть" style="flex:none;width:40px;height:40px;border-radius:20px;background:#2A2A2E;color:#F5F5F7">${ctx.svg('M15 5l-7 7 7 7', 18, 2)}</button>
-        <button data-s="kb" style="flex:none;height:40px;padding:0 14px;border-radius:20px;background:var(--acc);color:#07140C;font-weight:700;font-size:13px">Клавиатура</button>
-        ${KEYS.map(([k, n]) => `<button data-key="${k}" style="flex:none;min-width:44px;height:40px;padding:0 10px;border-radius:12px;background:#2A2A2E;color:#F5F5F7;font-size:13px;font-weight:600">${n}</button>`).join('')}
+        <button data-s="close" aria-label="Закрыть" style="flex:none;width:44px;height:44px;border-radius:22px;background:#2A2A2E;color:#F5F5F7">${ctx.svg('M15 5l-7 7 7 7', 18, 2)}</button>
+        <button data-s="kb" style="flex:none;height:44px;padding:0 14px;border-radius:22px;background:var(--acc);color:#07140C;font-weight:700;font-size:13px">Клавиатура</button>
+        ${KEYS.map(([k, n]) => `<button data-key="${k}" style="flex:none;min-width:44px;height:44px;padding:0 10px;border-radius:12px;background:#2A2A2E;color:#F5F5F7;font-size:13px;font-weight:600">${n}</button>`).join('')}
         <input id="kb" autocomplete="off" autocapitalize="off" style="position:absolute;left:-9999px;opacity:0;width:1px">
        </div>`;
       document.body.appendChild(root);

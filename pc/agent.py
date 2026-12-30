@@ -36,6 +36,7 @@ RELAY = (os.environ.get("SYNC_SERVER") or _cfg().get("relay", DEFAULT_RELAY) or 
 RTOKEN = os.environ.get("SYNC_TOKEN") or _cfg().get("relay_token", "")
 APK_URL = f"https://github.com/{updater.REPO}/releases/latest/download/Phenix.apk"   # приложение для телефона
 CLIP_AUTO = [_cfg().get("clip_auto", True) is not False]   # скопированный на ПК текст сам уходит на телефон
+CLIP_MANY = [_cfg().get("clip_many", False) is True]       # …и когда телефонов несколько: только если это включили сами
 b64, unb = (lambda b: base64.b64encode(b).decode()), base64.b64decode
 pub = lambda k: k.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
 OLD = Path.home() / ".phonesync"; D = Path.home() / ".phenix"
@@ -46,7 +47,18 @@ ROOT = Path.home() / "Phenix"
 INBOX, OUTBOX, SENT = ROOT / "inbox", ROOT / "outbox", ROOT / "sent"
 for p in (INBOX, OUTBOX, SENT): p.mkdir(parents=True, exist_ok=True)
 
-def save(s): STF.write_text(json.dumps(s)); os.chmod(STF, 0o600)
+def write_safe(path, text):
+    """Записать файл целиком или не трогать: сбой питания посреди записи не оставит обрезанных настроек."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp"); tmp.write_text(text, encoding="utf-8")
+    for _ in range(20):
+        try: os.replace(tmp, path); return
+        except PermissionError: time.sleep(0.05)   # файл в этот миг читает другая программа
+    path.write_text(text, encoding="utf-8"); tmp.unlink(missing_ok=True)
+
+def set_cfg(**kw):
+    cfg = _cfg(); cfg.update(kw); write_safe(D / "config.json", json.dumps(cfg, ensure_ascii=False))
+
+def save(s): write_safe(STF, json.dumps(s)); os.chmod(STF, 0o600)
 if STF.exists(): ST = json.loads(STF.read_text())
 else:
     k = ed25519.Ed25519PrivateKey.generate()
@@ -61,6 +73,10 @@ def peers():
     if lst is None: lst = ST["peers"] = [ST["peer"]] if ST.get("peer") else []
     return lst
 ROOMB = unb(ST["room"])
+
+def clip_on():
+    """Уходит ли скопированный текст сам. Телефонов несколько — только если это включили уже при них: текст увидят все."""
+    return CLIP_AUTO[0] and (len(peers()) < 2 or CLIP_MANY[0])
 
 DELAY = 15
 OS = platform.system()
@@ -85,6 +101,15 @@ def run(cmd):
         return r.returncode == 0, (r.stderr or r.stdout).strip()[:200]
     except Exception as e:
         return False, str(e)[:200]
+
+def win_sleep():
+    """Сон напрямую через Windows: rundll32 передаёт этой функции случайные параметры, и вместо сна может включиться гибернация без пробуждения по сети."""
+    t = time.time()
+    try:
+        f = ctypes.WinDLL("powrprof").SetSuspendState; f.argtypes, f.restype = [ctypes.c_ubyte] * 3, ctypes.c_ubyte
+        ok = f(0, 0, 0)   # вернётся, когда компьютер проснётся
+    except OSError: ok = 0
+    if not ok and time.time() - t < 3: log(f"sleep: {run(SIMPLE['sleep'])}")
 
 class Power:
     """Ставит выключение/перезагрузку с отсчётом, умеет отмену и помнит команду через перезагрузку."""
@@ -158,7 +183,7 @@ class App:
         def info(p, src):
             sz = p.stat().st_size
             return {"name": p.name, "path": str(p), "size": f"{sz / 1048576:.1f} МБ".replace(".", ","), "from": src, "t": p.stat().st_mtime}
-        items = [info(p, "С телефона") for p in INBOX.iterdir() if p.is_file()] + [info(p, "На телефон") for p in SENT.iterdir() if p.is_file()]
+        items = [info(p, "С телефона") for p in INBOX.iterdir() if p.is_file() and p.suffix != ".part"] + [info(p, "На телефон") for p in SENT.iterdir() if p.is_file()]
         self.push("files", sorted(items, key=lambda x: -x["t"])[:40])
 
     def queue_file(self, path):
@@ -174,9 +199,10 @@ class App:
     def clip_auto(self, on=None):
         """Отправлять ли скопированный на ПК текст на телефон без нажатия."""
         if on is not None:
-            CLIP_AUTO[0] = bool(on); cfg = _cfg(); cfg["clip_auto"] = CLIP_AUTO[0]
-            (D / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
-        return CLIP_AUTO[0]
+            CLIP_AUTO[0] = bool(on); CLIP_MANY[0] = CLIP_AUTO[0] and len(peers()) > 1
+            set_cfg(clip_auto=CLIP_AUTO[0], clip_many=CLIP_MANY[0])
+        return clip_on()
+    def phones(self): return len(peers())
     def pair_qr(self): return pair(show=False)
     def audio(self): return MIX.devices()
     def audio_set(self, out=None, mon=None, gain=None, inp=None, mute=None, main=None):
@@ -194,8 +220,7 @@ class App:
         url = re.sub(r"^http(s?)://", r"ws\1://", url, flags=re.I)         # адрес из браузера тоже подходит
         if url and "://" not in url: url = "wss://" + url
         if url and not re.fullmatch(r"wss?://[\w.-]+(:\d+)?", url): return {"err": "Не похоже на адрес сервера. Пример: wss://1-2-3-4.sslip.io"}
-        cfg = _cfg(); cfg["relay"] = url
-        (D / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+        set_cfg(relay=url)
         RELAY = url; RELAY_UP[0] = False
         if self.loop:
             def kick():
@@ -244,6 +269,9 @@ class WS:
             if s.strict and not json.loads(m).get("phone"): raise ConnectionError("телефон отключился")
     async def close(s): await s.ws.close()
 
+class NewHello(Exception):
+    """Через сервер пришло новое приветствие: телефон сменил сеть и подключается заново, а прежняя связь ещё не закрылась."""
+
 # ---------- защищённая сессия ----------
 class Session:
     dead = False   # телефон «забыли»
@@ -257,7 +285,10 @@ class Session:
     async def recv(s):
         c = await s.ch.recv(); n = s.rn; s.rn += 1
         if s.dead: raise ConnectionError("телефон забыли")
-        p = s.b.decrypt(n.to_bytes(12, "big"), c, None)
+        try: p = s.b.decrypt(n.to_bytes(12, "big"), c, None)
+        except Exception:
+            if isinstance(s.ch, WS) and c[:1] == b"H" and len(c) >= 129: raise NewHello(c) from None
+            raise
         return p[:1], p[1:]
 
 PAIR_TTL = 900   # QR и код действуют 15 минут
@@ -278,8 +309,12 @@ async def handshake(ch, wait=10, first=None):
         raise PermissionError("телефон не сопряжён")
     ed25519.Ed25519PublicKey.from_public_bytes(sp).verify(sig, b"phenix1P" + ep + ROOMB)
     if not known:   # новый телефон: запоминаем навсегда, старые не забываем
+        was = clip_on() and bool(peers())
         ST["peers"] = (peers() + [b64(sp)])[-8:]; ST["peer"], ST["psk"] = b64(sp), None; save(ST)   # код одноразовый
         CODE.update(code=None, until=0); APP.push("paired", {})
+        if len(peers()) > 1:   # ещё один телефон: сам текст больше не уходит, пока это не включат снова
+            if CLIP_MANY[0]: CLIP_MANY[0] = False; set_cfg(clip_many=False)
+            APP.push("phones", {"n": len(peers()), "clip": False, "off": was})
         for n in ("pair-code.txt", "pair-pin.txt"):   # код использован — на диске ему делать нечего
             try: (D / n).unlink(missing_ok=True)
             except OSError: pass
@@ -294,7 +329,28 @@ async def handshake(ch, wait=10, first=None):
 def safe_name(name):
     """Имя с телефона может содержать знаки, которых не бывает в Windows (? : * и другие): такой файл не создался бы и оборвал связь."""
     n = re.sub(r'[<>:"|?*\x00-\x1f]', "_", re.split(r"[\\/]", str(name))[-1]).rstrip(". ")
+    if len(n) > 180: ext = Path(n).suffix[:20]; n = n[:180 - len(ext)] + ext   # слишком длинное имя Windows не создаст
     return n or "file"
+
+def part(folder):
+    """Имя для недокачанного файла: настоящее он получает, только когда дошёл целиком."""
+    return folder / f"~phenix-{secrets.token_hex(6)}.part"
+
+def clean_parts():
+    for folder in (INBOX, PADS):   # остались, если Phenix закрылся посреди приёма
+        for p in folder.glob("~phenix-*.part"):
+            try: p.unlink()
+            except OSError: pass
+
+async def settle(src, name, pad):
+    """Дать принятому файлу настоящее имя. None — не вышло. Антивирус может ненадолго держать новый файл, поэтому несколько попыток."""
+    for _ in range(15):
+        try:
+            if pad: dst = PADS / (name[7:].rsplit(".", 1)[0] + ".wav"); os.replace(src, dst)
+            else: dst = unique(INBOX, name); src.rename(dst)
+            return dst
+        except OSError as e: err = e; await asyncio.sleep(0.2)
+    log(f"file settle: {type(err).__name__}"); src.unlink(missing_ok=True); return None
 
 def unique(folder, name):
     name = Path(name).name or "file"; p = folder / name; i = 1
@@ -374,6 +430,8 @@ def clip_secret():
 
 def clip_seq(): return ctypes.windll.user32.GetClipboardSequenceNumber() if OS == "Windows" else 0
 
+VIRTUAL = re.compile(r"vethernet|virtual|vmware|vmnet|vbox|hyper-v|wsl|docker|vpn|tap|tun|wireguard|zerotier|hamachi|tailscale|bluetooth", re.I)
+
 def wake_targets():
     """MAC и широковещательный адрес сетевых карт в домашней сети: по ним телефон включит выключенный ПК (Wake-on-LAN)."""
     out, main = [], local_ip()
@@ -387,9 +445,10 @@ def wake_targets():
                 if a.family != socket.AF_INET or not a.netmask: continue
                 net = ipaddress.ip_interface(f"{a.address}/{a.netmask}")
                 if not net.ip.is_private or net.ip.is_link_local or net.ip.is_loopback: continue
-                out.append((a.address != main, {"mac": mac, "bc": str(net.network.broadcast_address)}))
+                virt = bool(VIRTUAL.search(name)) and not (name.lower().startswith("vethernet") and not mac.startswith("00:15:5d"))   # внешний коммутатор Hyper-V работает с настоящим MAC
+                out.append(((virt, a.address != main), {"mac": mac, "bc": str(net.network.broadcast_address)}))
     except Exception as e: log(f"wol: {type(e).__name__}")   # без этого списка связь всё равно работает
-    return [t for _, t in sorted(out, key=lambda x: x[0])][:4]   # первой — карта, через которую ПК в сети
+    return [t for _, t in sorted(out, key=lambda x: x[0])][:4]   # первой — настоящая карта, через которую ПК в сети; виртуальные — последними
 
 def hello():
     """Первое сообщение телефону. relay — сервер для связи вне дома, fack — подтверждаем каждый принятый файл, wol — как включить этот ПК."""
@@ -400,6 +459,9 @@ async def command(sess, m):
     reply = lambda stage, **kw: sess.send(b"J", J({"t": "ack", "id": cid, "a": a, "stage": stage, **kw}))
     if cid in RECENT:  # повтор той же команды: не выполняем второй раз, только напоминаем ответ
         await sess.send(b"J", RECENT[cid]); return
+    p = ST.get("pending") or {}
+    if a in ("shutdown", "restart") and cid and cid in (p.get("id"), ST.get("done_cmd")):   # ответ потерялся, а ПК уже перезагрузился: второй раз не выключаем
+        await reply("done" if cid == ST.get("done_cmd") or psutil.boot_time() > p["boot"] + 1 else "scheduled"); return
     await reply("accepted")
     if a in ("shutdown", "restart"):
         ok, err = POWER.schedule(a, cid, lambda st: reply(st))
@@ -407,6 +469,9 @@ async def command(sess, m):
     elif a == "cancel":
         ok = POWER.cancel()
         msg = {"t": "ack", "id": cid, "a": a, "stage": "done" if ok else "failed", "err": "" if ok else "нечего отменять"}
+    elif a == "sleep" and OS == "Windows":   # сначала ответ телефону, потом сон
+        loop = asyncio.get_running_loop(); loop.call_later(1, lambda: loop.run_in_executor(None, win_sleep))
+        msg = {"t": "ack", "id": cid, "a": a, "stage": "done", "err": ""}
     elif a in SIMPLE:
         ok, err = run(SIMPLE[a])
         msg = {"t": "ack", "id": cid, "a": a, "stage": "done" if ok else "failed", "err": err}
@@ -419,36 +484,41 @@ async def command(sess, m):
 
 LINKS = 0  # сколько телефонов на связи (для значка в трее)
 SESS = []                  # все телефоны на связи, последний подключившийся — в конце
-SENDING, RETRY = set(), {}  # файлы из outbox: какие уже отправляются и какие повторить позже
+SENDING, RETRY, GIVEN = set(), {}, {}  # файлы из outbox: какие отправляются, какие повторить позже, какие дошли, но ещё не переложены в sent
 FILES_DONE = OrderedDict()  # принятые с телефона файлы: если подтверждение потерялось, второй раз не сохраняем
 
 async def serve(sess):
     global LINKS
+    # Подключённым считаем телефон, который прислал хоть одно расшифрованное сообщение: приветствие можно подслушать и повторить, ключи сессии — нет
+    first = await asyncio.wait_for(sess.recv(), 15)
     LINKS += 1; SESS.append(sess)
     APP.sess, APP.loop = sess, asyncio.get_running_loop()
     APP.push("online", {"online": True})
     try:
-        await _serve(sess)
+        await _serve(sess, first)
     finally:
         LINKS -= 1; SESS.remove(sess)
         if APP.sess is sess:   # остался другой телефон — работаем с ним, а не пишем «не подключён»
             APP.sess = SESS[-1] if SESS else None; APP.push("online", {"online": bool(APP.sess)})
         MIX.mic.clear(); MIX.stop()
 
-async def _serve(sess):
+async def _serve(sess, first):
     last = {"clip": paste()}
     await sess.send(b"J", J(hello()))
     if UPD.info: await sess.send(b"J", J({"t": "update", "ver": UPD.info["version"], "apk": UPD.info.get("apk")}))   # телефону тоже есть обновление
     p = ST.get("pending")
-    if p and psutil.boot_time() > p["boot"] + 1:  # мы уже после перезагрузки: сообщаем, что команда выполнена
-        await sess.send(b"J", J({"t": "ack", "id": p["id"], "a": p["a"], "stage": "done"}))
+    if p and psutil.boot_time() > p["boot"] + 1:  # мы уже после перезагрузки
+        if p["a"] == "restart": await sess.send(b"J", J({"t": "ack", "id": p["id"], "a": p["a"], "stage": "done"}))   # команда выполнена
+        else: ST["pending"], ST["done_cmd"] = None, p["id"]; save(ST)   # компьютер снова включён: писать «выключен» поздно
 
     screen_task = None
     last_mirror = [0.0]
     # Телефон сообщает, сколько байт файла (b) и экрана (s) уже получил. Не шлём сильно вперёд: через медленный
     # мобильный интернет экран не копит отставание, а сервер-посредник — память. Старые телефоны молчат: got = None.
     sent, got = {"b": 0, "s": 0}, {"b": None, "s": None}
-    phone_ack, acks = [False], {}   # телефон подтверждает файлы (старые версии — нет); id файла → ожидание ответа
+    # Телефон подтверждает файлы (старые версии — нет). Новый говорит об этом первым же сообщением, поэтому файлы не уйдут раньше, чем мы это узнаем
+    hi = json.loads(first[1]) if first[0] == b"J" else {}
+    phone_ack, acks = [hi.get("t") == "caps" and bool(hi.get("fack"))], {}   # acks: id файла → ожидание ответа
 
     async def stream(kind, key, data, ahead):
         while got[key] is not None and sent[key] - got[key] > ahead: await asyncio.sleep(0.01)
@@ -463,7 +533,7 @@ async def _serve(sess):
             await asyncio.sleep(max(0.0, 1 / fps - (time.time() - t0)))
 
     async def listen():
-        nonlocal screen_task
+        nonlocal screen_task, first
         f = None; fname = ""; fid = ""; fsize = fgot = 0; fshown = -1
         def drop():   # закрыть и убрать недокачанный файл
             nonlocal f
@@ -478,7 +548,7 @@ async def _serve(sess):
             if fid: await sess.send(b"J", J({"t": "file_ok", "id": fid, "ok": ok}))
         try:
             while True:
-                k, d = await asyncio.wait_for(sess.recv(), 30)
+                k, d = first or await asyncio.wait_for(sess.recv(), 30); first = None
                 if k == b"B":
                     if f:
                         try: f.write(d); fgot += len(d)
@@ -510,7 +580,7 @@ async def _serve(sess):
                     if w and not w.done(): w.set_result(bool(m.get("ok")))
                     continue
                 if t == "seen":  # телефон увидел «перезагрузка завершена»
-                    if (ST.get("pending") or {}).get("id") == m.get("id"): ST["pending"] = None; save(ST)
+                    if (ST.get("pending") or {}).get("id") == m.get("id"): ST["pending"], ST["done_cmd"] = None, m.get("id"); save(ST)
                     continue
                 if t == "cmd":
                     await command(sess, m)
@@ -577,16 +647,18 @@ async def _serve(sess):
                     if fid and fid in FILES_DONE: await answer(True); continue   # этот файл уже принят
                     fsize = int(m.get("size") or 0); fgot = 0; fshown = -1
                     pad = fname.startswith("__pad__")   # звук саундпада — в свою папку, не в «Входящие»
-                    try: f = open(PADS / (fname[7:].rsplit(".", 1)[0] + ".wav") if pad else unique(INBOX, fname), "wb")
+                    try: f = open(part(PADS if pad else INBOX), "wb")
                     except OSError as e:   # не рвём связь: иначе телефон отправлял бы этот файл без конца
                         log(f"file open: {type(e).__name__}"); APP.act("off", "Файл с телефона не сохранился", fname[:60], 5000); await answer(False)
                 elif t == "file_end" and f:
                     if m.get("size") is not None and int(m["size"]) != fgot:   # дошло не всё — телефон отправит ещё раз
                         log(f"file short: {fgot} of {m['size']}"); drop(); await answer(False); continue
-                    path = Path(f.name)
+                    tmp = Path(f.name)
                     try: f.close()
                     except OSError as e: log(f"file close: {e}"); drop(); await answer(False); continue
                     f = None
+                    path = await settle(tmp, fname, fname.startswith("__pad__"))
+                    if not path: APP.act("off", "Файл с телефона не сохранился", fname[:60], 5000); await answer(False); continue
                     if fid:
                         FILES_DONE[fid] = 1
                         while len(FILES_DONE) > 200: FILES_DONE.popitem(last=False)
@@ -601,25 +673,35 @@ async def _serve(sess):
 
     async def send_out(p):
         """Файл из outbox на телефон. В sent он переезжает, только когда телефон подтвердил, что сохранил его."""
-        fid = secrets.token_hex(6); acks[fid] = asyncio.get_running_loop().create_future()
-        try:
-            total, done, shown = p.stat().st_size, 0, -1
-            await sess.send(b"J", J({"t": "file_start", "id": fid, "name": p.name, "size": total}))
-            with open(p, "rb") as fh:
-                while c := fh.read(49152):
+        def later(title):   # файл занят другой программой: не рвём связь, попробуем позже
+            if p.name not in RETRY: APP.act("off", title, f"{p.name}: попробую ещё раз через минуту", 5000)
+            RETRY[p.name] = time.time() + 60
+        try: st = p.stat(); sig = (st.st_size, st.st_mtime_ns)
+        except OSError: return
+        if GIVEN.get(p.name) != sig:   # уже дошедший файл, который не удалось переложить, второй раз не шлём
+            try: fh = open(p, "rb")
+            except OSError as e: log(f"outbox open: {type(e).__name__}"); return later("Файл занят другой программой")
+            fid = secrets.token_hex(6); acks[fid] = asyncio.get_running_loop().create_future()
+            try:
+                total, done, shown = st.st_size, 0, -1
+                await sess.send(b"J", J({"t": "file_start", "id": fid, "name": p.name, "size": total}))
+                while True:
+                    try: c = fh.read(49152)
+                    except OSError as e: log(f"outbox read: {type(e).__name__}"); return later("Файл занят другой программой")
+                    if not c: break
                     await stream(b"B", "b", c, 1 << 20); done += len(c)
                     pc = done * 20 // total if total else 0
                     if pc != shown: shown = pc; APP.act("up", "Отправляю на телефон", p.name, 8000, done / total if total else 0)
-            await sess.send(b"J", J({"t": "file_end", "id": fid, "size": done}))
-            if phone_ack[0]:
-                try: ok = await asyncio.wait_for(acks[fid], 60)
-                except asyncio.TimeoutError: ok = False
-                if not ok:
-                    RETRY[p.name] = time.time() + 60
-                    APP.act("off", "Телефон не сохранил файл", f"{p.name}: попробую ещё раз через минуту", 5000); return
-            p.rename(unique(SENT, p.name)); RETRY.pop(p.name, None)
-            APP.act("ok", "Отправлено на телефон", p.name, 3000); APP.push_files()
-        finally: acks.pop(fid, None)
+                await sess.send(b"J", J({"t": "file_end", "id": fid, "size": done}))
+                if phone_ack[0]:
+                    try: ok = await asyncio.wait_for(acks[fid], 60)
+                    except asyncio.TimeoutError: ok = False
+                    if not ok: return later("Телефон не сохранил файл")
+            finally: acks.pop(fid, None); fh.close()
+            GIVEN[p.name] = sig; APP.act("ok", "Отправлено на телефон", p.name, 3000)
+        try: p.rename(unique(SENT, p.name))
+        except OSError: RETRY[p.name] = time.time() + 20; return   # открыт в программе: переложим, когда закроют
+        GIVEN.pop(p.name, None); RETRY.pop(p.name, None); APP.push_files()
 
     async def push():
         n = 0
@@ -630,7 +712,7 @@ async def _serve(sess):
                 secret = clip_secret()
                 if clip_seq() == seq:   # буфер не сменился, пока проверяли; иначе разберёмся через секунду
                     last["clip"] = cur
-                    if CLIP_AUTO[0] and not secret: await sess.send(b"J", J({"t": "clip", "text": cur[:20000]}))
+                    if clip_on() and not secret: await sess.send(b"J", J({"t": "clip", "text": cur[:20000]}))
             for p in list(OUTBOX.iterdir()):
                 # файл получает один телефон — тот, с которым сейчас работает окно
                 if sess is not APP.sess or p.name in SENDING or time.time() < RETRY.get(p.name, 0): continue
@@ -644,10 +726,12 @@ async def _serve(sess):
 
     ts = [asyncio.create_task(x) for x in (listen(), push())]
     done, pend = await asyncio.wait(ts, return_when=asyncio.FIRST_COMPLETED)
+    if screen_task: pend.add(screen_task)
     for t in pend: t.cancel()
-    if screen_task: screen_task.cancel()
+    await asyncio.gather(*pend, return_exceptions=True)   # дождаться, чтобы хвост старой связи не попал в новую
     CAM.stop()  # телефон отключился — камера пропадает, а не висит с последним кадром
-    for t in done: t.result()
+    errs = [e for e in (t.exception() for t in done) if e]
+    if errs: raise next((e for e in errs if isinstance(e, NewHello)), errs[0])
 
 async def lan(r, w):
     try:
@@ -666,7 +750,10 @@ async def relay():
         try:
             async with websockets.connect(f"{RELAY}/ws?role=pc&room={hashlib.sha256(ROOMB).hexdigest()}&token={RTOKEN}", ping_interval=15, ping_timeout=15, max_size=2**21, proxy=proxy) as ws:
                 pause = 1; RELAY_UP[0] = up = True   # связь с сервером есть — сбрасываем паузу
-                ch = WS(ws); await serve(await handshake(ch, None))
+                ch, hi = WS(ws), None
+                while True:
+                    try: await serve(await handshake(ch, None, hi)); break
+                    except NewHello as e: hi, ch.strict = e.args[0], False   # отвечаем сразу, не переподключаясь к серверу
         except asyncio.CancelledError: RELAY_UP[0] = False; raise
         except Exception as e: log(f"relay: {type(e).__name__}")
         RELAY_UP[0] = False
@@ -674,15 +761,16 @@ async def relay():
         await asyncio.sleep(pause + random.random()); pause = min(30, pause * 2)
 
 # Код из 6 цифр для входа без камеры: телефон находит ПК в той же сети Wi‑Fi и обменивается с ним ключами,
-# код подтверждает обмен. 15 минут и 5 ошибок, потом код меняется. QR надёжнее: он защищает и от подмены в сети.
-CODE = {"code": None, "until": 0.0, "tries": 0}
+# код подтверждает обмен. 15 минут и 5 попыток, потом вход по коду закрыт, пока на ПК не нажмут «Новый код». QR надёжнее: он защищает и от подмены в сети.
+CODE_TRIES = 5
+CODE = {"code": None, "until": 0.0, "tries": 0, "wrong": 0}   # tries — занятые попытки, вместе с теми, что ещё идут
 PAIR_INFO = {}
 
 def _pair_payload():
     return json.dumps({"v": 1, "pc": b64(pub(SK)), "room": ST["room"], "psk": ST["psk"], "relay": RELAY, "rt": RTOKEN}, separators=(",", ":"))
 
 def _new_code():
-    CODE.update(code=f"{secrets.randbelow(10**6):06d}", until=ST["psk_until"], tries=0)
+    CODE.update(code=f"{secrets.randbelow(10**6):06d}", until=ST["psk_until"], tries=0, wrong=0)
     try: (D / "pair-pin.txt").write_text(CODE["code"], encoding="utf-8")   # установщик показывает код рядом с QR
     except OSError: pass
 
@@ -694,7 +782,7 @@ def pair_info():
         buf = io.BytesIO(); q.make_image(fill_color="#0B1A13", back_color="white").save(buf, format="PNG")
         return "data:image/png;base64," + b64(buf.getvalue())
     c = CODE["code"] or ""
-    return {"qr": png(_pair_payload()), "apk_qr": png(APK_URL), "first": not peers(), "code": f"{c[:3]} {c[3:]}", "until": CODE["until"], "lan": local_ip()}
+    return {"qr": png(_pair_payload()), "apk_qr": png(APK_URL), "first": not peers(), "code": f"{c[:3]} {c[3:]}" if c else "", "until": CODE["until"], "lan": local_ip()}
 
 def pair(show=True):
     """Новый одноразовый код для ещё одного телефона. Уже подключённые телефоны остаются в памяти."""
@@ -707,22 +795,30 @@ def pair(show=True):
 
 async def code_pair(ch, m):
     """Вход по коду. Телефон: «C»+ключ. ПК: «C»+ключ. Телефон: «P»+шифр «ok» ключом из обмена и кода. ПК: «P»+данные как в QR."""
-    ST.update(json.loads(STF.read_text()))
-    if len(m) != 33 or not CODE["code"] or time.time() > CODE["until"] or not psk_ok():
+    ST.update(json.loads(STF.read_text())); code = CODE["code"]
+    if len(m) != 33 or not code or time.time() > CODE["until"] or not psk_ok() or CODE["tries"] >= CODE_TRIES:
         await ch.send(b"N"); return
-    e = x25519.X25519PrivateKey.generate(); myep = pub(e)
-    await ch.send(b"C" + myep)
-    shared = e.exchange(x25519.X25519PublicKey.from_public_bytes(m[1:33]))
-    key = HKDF(hashes.SHA256(), 32, hashlib.sha256(m[1:33] + myep).digest(), b"phenix-code1" + CODE["code"].encode()).derive(shared)
+    CODE["tries"] += 1; proof = None   # попытку занимаем до ответа: иначе сотня одновременных соединений обходит предел
+    try:
+        e = x25519.X25519PrivateKey.generate(); myep = pub(e)
+        await ch.send(b"C" + myep)
+        shared = e.exchange(x25519.X25519PublicKey.from_public_bytes(m[1:33]))
+        key = HKDF(hashes.SHA256(), 32, hashlib.sha256(m[1:33] + myep).digest(), b"phenix-code1" + code.encode()).derive(shared)
+        proof = await asyncio.wait_for(ch.recv(), 15)
+    finally:
+        if proof is None and CODE["code"] == code: CODE["tries"] -= 1   # цифры не прислали — попытка не потрачена
+    if CODE["code"] != code or time.time() > CODE["until"]:   # пока ждали, код сменили или закрыли
+        await ch.send(b"N"); return
     aead = ChaCha20Poly1305(key)
-    proof = await asyncio.wait_for(ch.recv(), 15)
     try: ok = proof[:1] == b"P" and aead.decrypt(bytes(12), proof[1:], b"phenix-code") == b"ok"
     except Exception: ok = False
     if not ok:
-        CODE["tries"] += 1; log(f"pair code: wrong ({CODE['tries']})")
-        if CODE["tries"] >= 5:   # перебор: старый код больше не действует
-            pair(show=False); APP.push("pair", dict(PAIR_INFO))
-        await ch.send(b"N"); return
+        CODE["wrong"] += 1; log(f"pair code: wrong ({CODE['wrong']})")
+        if CODE["wrong"] >= CODE_TRIES:   # похоже на перебор: дальше только QR или новый код с экрана ПК
+            CODE["code"] = None; (D / "pair-pin.txt").unlink(missing_ok=True)
+            PAIR_INFO["code"] = ""; APP.push("pair_locked", {})
+        await ch.send(b"N"); await asyncio.sleep(1); return
+    CODE["tries"] -= 1   # верный код попытку не тратит
     await ch.send(b"P" + aead.encrypt(bytes(11) + b"\1", _pair_payload().encode(), b"phenix-code"))
     log("pair code: ok")
 
@@ -760,6 +856,7 @@ async def ui_loop():
         await asyncio.sleep(2)
 
 async def main():
+    clean_parts()
     threading.Thread(target=MIX.start, daemon=True).start()   # ваш микрофон → виртуальный микрофон, если выбран
     APP.loop = asyncio.get_running_loop()
     while True:  # сеть после перезагрузки может появиться не сразу — ждём, а не падаем

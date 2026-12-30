@@ -231,7 +231,7 @@ const Standby = (() => {
       document.documentElement.classList.remove('locked');
       ctx.N.keepOn(false); ctx.N.immersive && ctx.N.immersive(false); ctx.back();
     },
-    /** Экран «Изменить StandBy» (из «Дизайна» или кнопкой в самом StandBy). */
+    /** Экран «Изменить StandBy» (из «Оформления» или кнопкой в самом StandBy). */
     edit(c) {
       ctx = c; L = c.L;
       Editor.open({

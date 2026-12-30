@@ -1,13 +1,13 @@
 # Собирает Phenix-Setup.exe и Phenix.apk.
-# Запуск: вкладка Actions → «Сборка Phenix» → Run workflow,
-# или тег v1.0.0 — тогда оба файла появятся на странице Releases.
+# Выпуск — только по тегу: v1.0.35 → оба файла появятся на странице Releases, и у всех сработает обновление.
+# Ручной запуск (Actions → «Сборка Phenix» → Run workflow) и ветки fix/** — пробная сборка: файлы в Actions, без выпуска.
 name: Сборка Phenix
 
 on:
   workflow_dispatch:
   push:
     tags: ["v*"]
-    branches: ["fix/**"]   # пробная сборка: файлы в Actions, без выпуска
+    branches: ["fix/**"]
 
 permissions:
   contents: write
@@ -20,7 +20,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
-      - run: npm install --omit=dev && node test.js
+      - run: |
+          for i in 1 2 3; do npm install --omit=dev && break; [ $i = 3 ] && exit 1; sleep 10; done   # сбой сети — не повод браковать сборку
+          node test.js
         working-directory: server
       - name: Установка сервера одной командой (install.sh)
         working-directory: server
@@ -106,7 +108,7 @@ jobs:
         if: env.KS != ''
         run: echo "$KS" | base64 -d > $RUNNER_TEMP/phenix.jks && echo "PHENIX_KEYSTORE=$RUNNER_TEMP/phenix.jks" >> $GITHUB_ENV
       - name: Без постоянного ключа не выпускаем   # иначе телефоны не смогут обновиться: подпись каждый раз новая
-        if: env.KS == '' && (github.ref_type == 'tag' || github.ref_name == 'main')
+        if: env.KS == '' && github.ref_type == 'tag'
         run: echo "::error::Добавьте секреты PHENIX_KEYSTORE_B64 и PHENIX_KS_PASS (см. README, «Ключ подписи Android»)"; exit 1
       - name: Phenix.apk
         working-directory: android
@@ -124,25 +126,28 @@ jobs:
 
   release:
     name: Выложить в Releases
-    if: github.ref_type == 'tag' || github.ref_name == 'main'   # из других веток — только пробная сборка, без выпуска
-    needs: [windows, android]
+    if: github.ref_type == 'tag'   # всё остальное — пробная сборка
+    needs: [relay, windows, android]
     runs-on: ubuntu-latest
     steps:
+      - name: Не подменять уже выпущенную версию   # «Re-run all jobs» собрал бы другие файлы под тем же номером
+        run: |
+          if curl -fsIL --retry 3 -o /dev/null "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/latest.json"; then
+            echo "::error::Версия ${{ github.ref_name }} уже выпущена. Поставьте следующий тег"; exit 1; fi
       - uses: actions/download-artifact@v4
         with: { merge-multiple: true }
       # latest.json — по нему Phenix на ПК и телефоне узнаёт о новой версии (через CDN GitHub, без лимитов API)
       - name: latest.json
         run: |
-          v="${{ github.ref_type == 'tag' && github.ref_name || format('v1.0.{0}', github.run_number) }}"
+          v="${{ github.ref_name }}"
           base="https://github.com/${{ github.repository }}/releases/download/$v"
           f() { echo "{\"url\":\"$base/$1\",\"size\":$(stat -c %s "$1"),\"sha256\":\"$(sha256sum "$1" | cut -d' ' -f1)\"}"; }
           echo "{\"version\":\"${v#v}\",\"setup\":$(f Phenix-Setup.exe),\"apk\":$(f Phenix.apk)}" > latest.json
           cat latest.json
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v1.0.{0}', github.run_number) }}
-          name: Phenix ${{ github.ref_type == 'tag' && github.ref_name || format('v1.0.{0}', github.run_number) }}
-          target_commitish: ${{ github.sha }}
+          tag_name: ${{ github.ref_name }}
+          name: Phenix ${{ github.ref_name }}
           body: |
             **Phenix-Setup.exe** — установщик для Windows (камера Phenix Camera, по желанию драйвер микрофона через интернет).
             **Phenix.apk** — приложение для телефона: откройте файл на телефоне и нажмите «Установить».

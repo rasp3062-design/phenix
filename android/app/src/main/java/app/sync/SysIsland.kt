@@ -56,7 +56,7 @@ object SysIsland {
         r?.getBoolean("canShowFocus", false) ?: false
     }.getOrDefault(false)
 
-    /** Понятное описание для экрана «Дизайн». */
+    /** Понятное описание для экрана «Оформление». */
     fun describe(c: Context): String {
         if (!isXiaomi()) return "Это не Xiaomi: системного Суперострова нет. В режиме «HyperOS» будет обычное уведомление, на Android 16 — чип в строке состояния."
         val p = protocol(c); val island = hasIsland(); val ok = canShowFocus(c)

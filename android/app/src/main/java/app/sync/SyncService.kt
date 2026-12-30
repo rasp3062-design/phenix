@@ -55,12 +55,12 @@ class SyncService : Service() {
         private val wake = Object()
         @Volatile private var online = false
 
-        class Cmd(val id: String, val a: String, var sentAt: Long = 0, var tries: Int = 0)
+        class Cmd(val id: String, val a: String, var sentAt: Long = 0, var tries: Int = 0) { val born = SystemClock.elapsedRealtime() }
 
         fun isOnline() = online
         @Volatile private var reset = false
         /** Новое сопряжение: рвём текущую связь и подключаемся заново уже по новому коду. */
-        fun reconnect() { reset = true; kick() }
+        fun reconnect() { reset = true; Attempt.stop(); kick() }
         fun start(ctx: Context) { ctx.startForegroundService(Intent(ctx, SyncService::class.java)) }
         fun send(data: ByteArray) { queue.offer(data) }
 
@@ -77,8 +77,9 @@ class SyncService : Service() {
             queue.offer(JSONObject().put("t", "cmd").put("a", c.a).put("id", c.id).toString().toByteArray())
         }
 
-        /** Разбудить цикл переподключения прямо сейчас (появилась сеть). */
-        fun kick() { synchronized(wake) { wake.notifyAll() } }
+        /** Разбудить цикл переподключения прямо сейчас (появилась сеть). Если он занят попыткой, следующая начнётся без паузы. */
+        fun kick() { synchronized(wake) { woken = true; wake.notifyAll() } }
+        private var woken = false
 
         fun sendFile(ctx: Context, uri: Uri): Boolean = FileOut.add(ctx, uri)
     }
@@ -88,13 +89,21 @@ class SyncService : Service() {
     override fun onCreate() {
         super.onCreate()
         app = applicationContext
+        FileOut.restore(this)
         Island.refresh(this)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH, "Phenix", NotificationManager.IMPORTANCE_LOW))
         startForeground(1, NotificationCompat.Builder(this, CH).setContentTitle("Phenix")
             .setContentText("Связь с компьютером").setSmallIcon(android.R.drawable.stat_notify_sync).setOngoing(true).build())
         // Сеть появилась или сменилась — пробуем сразу, не дожидаясь паузы
-        net = object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { kick() } }
+        net = object : ConnectivityManager.NetworkCallback() {
+            private var last: Network? = null
+            override fun onAvailable(n: Network) {
+                // другая сеть (дом ↔ мобильный интернет): прежняя связь уже не живая, не ждём, пока она замолчит
+                if (last != null && last != n) reconnect() else kick()
+                last = n
+            }
+        }
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(net)
         Thread(::loop, "phenix-loop").apply { isDaemon = true; start() }
     }
@@ -137,16 +146,21 @@ class SyncService : Service() {
         var pause = 1000L
         while (true) {
             try {
+                reset = false
                 val p = pairing()
                 if (p == null) { sleep(2000); continue }
                 val s = connect(applicationContext, identity(), p)
+                if (reset) { s.wire.close(); pause = 1000L; continue }   // пока подключались, отсканировали другой код или сменилась сеть
                 if (p.psk != null) {   // одноразовый код сопряжения больше не нужен
                     val prefs = getSharedPreferences("phonesync", MODE_PRIVATE)
-                    prefs.edit().putString("pairing", JSONObject(prefs.getString("pairing", "{}")!!).put("psk", "").toString()).apply()
+                    val now = JSONObject(prefs.getString("pairing", "{}")!!)
+                    if (Base64.decode(now.optString("psk"), Base64.DEFAULT).contentEquals(p.psk)) prefs.edit().putString("pairing", now.put("psk", "").toString()).apply()
                 }
-                online = true; pause = 1000L; reset = false; gotB = 0; gotS = 0
+                online = true; pause = 1000L; gotB = 0; gotS = 0
                 val epoch = FileOut.connected()
-                pending.values.forEach { it.tries = 0; push(it) }   // всё, что не дошло до обрыва, — отправить снова
+                pending.values.forEach {   // что не дошло до обрыва — отправить снова, но не старое: выключать ПК через час после нажатия нельзя
+                    if (SystemClock.elapsedRealtime() - it.born > 60_000) { pending.remove(it.id); cmdEvent(it.id, it.a, "failed", "Не было связи с компьютером") } else { it.tries = 0; push(it) }
+                }
                 val writer = Thread { writeLoop(s, epoch) }.apply { isDaemon = true; start() }
                 try { readLoop(s, epoch) } finally { online = false; FileOut.disconnected(); Island.online(false); writer.interrupt(); broadcastStatus(false); screenFrame = null; audio.clear(); media.clear() }
             } catch (e: NotPaired) {   // ПК забыл телефон: сказать об этом, а не искать молча вечно
@@ -155,12 +169,13 @@ class SyncService : Service() {
                 sleep(30_000)
             } catch (e: Exception) {
                 online = false
+                if (reset) pause = 1000L
             }
             sleep(pause); pause = (pause * 2).coerceAtMost(30_000L)   // 1, 2, 4… до 30 с; появление сети будит раньше
         }
     }
 
-    private fun sleep(ms: Long) { synchronized(wake) { runCatching { wake.wait(ms) } } }
+    private fun sleep(ms: Long) { synchronized(wake) { if (!woken) runCatching { wake.wait(ms) }; woken = false } }
 
     /** Сколько байт файла и экрана ПК уже получено за эту связь: ПК по ним не шлёт лишнего вперёд. */
     @Volatile private var gotB = 0L

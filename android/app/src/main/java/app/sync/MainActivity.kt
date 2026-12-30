@@ -39,6 +39,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- запуски других экранов ----------
     private val scanQr = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.data?.getBooleanExtra("code", false) == true) { emit("open", JSONObject().put("view", "code")); return@registerForActivityResult }
         val pairing = r.data?.getStringExtra("pairing") ?: return@registerForActivityResult
         if (r.resultCode != Activity.RESULT_OK) return@registerForActivityResult
         applyPairing(pairing)
@@ -69,7 +70,7 @@ class MainActivity : AppCompatActivity() {
     }
     private val askNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (!ok) openNotifSettings()
-        Island.refresh(this); islandState()
+        Island.refresh(this); islandState(); emitPerms()
         if (ok) Island.preview(this)
     }
     private fun notifGranted() = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -137,7 +138,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent); intent.getStringExtra("req")?.let { startMedia(it) }
         intent.getStringExtra("open")?.let { emit("open", JSONObject().put("view", it)) }
     }
-    override fun onResume() { super.onResume(); Remote.visible = true; emitMedia(); islandState(); Island.refresh(this); Updater.resume(this) }
+    override fun onResume() { super.onResume(); Remote.visible = true; emitMedia(); emitPerms(); islandState(); Island.refresh(this); Updater.resume(this) }
     override fun onPause() { Remote.visible = false; Island.refresh(this); super.onPause() }
     private fun islandState() = Thread {   // проверка HyperOS ходит в системный провайдер — не в главном потоке
         val m = Island.mode(this)
@@ -169,17 +170,12 @@ class MainActivity : AppCompatActivity() {
         intent.getStringExtra("req")?.let { startMedia(it) }
         intent.getStringExtra("open")?.let { v -> web.postDelayed({ emit("open", JSONObject().put("view", v)) }, 900) }
         if (prefs.contains("pairing")) runCatching { SyncService.start(this) }
-        // Один раз спрашиваем про уведомления: без них Android не покажет остров HyperOS, поиск телефона и запросы ПК
-        if (prefs.contains("pairing") && !notifGranted() && !prefs.getBoolean("notif_asked", false)) {
-            prefs.edit().putBoolean("notif_asked", true).apply(); askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        // HyperOS иногда не умеет открыть этот экран — тогда просто пропускаем
-        runCatching {
-            val pm = getSystemService(PowerManager::class.java)
-            if (prefs.contains("pairing") && !pm.isIgnoringBatteryOptimizations(packageName))
-                startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-        }
     }
+
+    /** Разрешения, без которых связь и уведомления ненадёжны. Просит их карточка в приложении: после подключения и по одному. */
+    private fun emitPerms() = emit("perms", JSONObject()
+        .put("notif", notifGranted() && getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+        .put("bat", runCatching { getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName) }.getOrDefault(true)))
 
     private fun setupWeb() {
         // Страницы отдаются как https://appassets.androidplatform.net/… — так работают хранилище, звук и микрофон
@@ -292,6 +288,20 @@ class MainActivity : AppCompatActivity() {
                 getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString() ?: ""
             }
             if (t.isNotEmpty()) SyncService.send(JSONObject().put("t", "clip").put("text", t).toString().toByteArray())
+            emit("clip_sent", JSONObject().put("ok", t.isNotEmpty()))
+        }
+        /** Сколько файлов ещё не дошло до ПК. */
+        @JavascriptInterface fun waiting(): Int = FileOut.waiting()
+        // ---------- разрешения ----------
+        @JavascriptInterface fun perms() = emitPerms()
+        @JavascriptInterface fun batteryFix() = runOnUiThread {
+            // HyperOS иногда не умеет открыть первый экран — тогда общий список
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+                .onFailure { runCatching { startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+        }
+        /** «Поверх других приложений» — для капсулы Phenix. */
+        @JavascriptInterface fun overlayFix() = runOnUiThread {
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
         }
         @JavascriptInterface fun openFile(path: String) = runOnUiThread {
             runCatching {

@@ -5,7 +5,7 @@ import android.content.Intent
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Настройки острова из «Дизайн → Изменить остров»: название, цвет, что показывать в маленьком острове и какие кнопки. */
+/** Настройки острова из «Оформление → Изменить остров»: название, цвет, что показывать в маленьком острове и какие кнопки. */
 object IslandCfg {
     val ALL = linkedMapOf("lock" to "Блок", "sleep" to "Сон", "screen" to "Экран", "open" to "Phenix", "play" to "Пауза", "next" to "Дальше", "mute" to "Звук", "pad" to "Звуки")
     @Volatile private var cache: JSONObject? = null

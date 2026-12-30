@@ -10,11 +10,8 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.text.InputType
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
-import android.view.View
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -24,7 +21,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.zxing.BarcodeFormat
 import com.journeyapps.barcodescanner.BarcodeCallback
 import com.journeyapps.barcodescanner.BarcodeView
@@ -96,7 +92,8 @@ class QrScanActivity : AppCompatActivity() {
         }
         torchBtn = btn("Фонарик") { toggleTorch() }
         bottom.addView(torchBtn, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(10) })
-        bottom.addView(btn("Ввести вручную") { manual() }, LinearLayout.LayoutParams(0, dp(54), 1f))
+        // вместо камеры — 6 цифр с экрана компьютера
+        bottom.addView(btn("Ввести код") { handled = true; setResult(Activity.RESULT_OK, Intent().putExtra("code", true)); finish() }, LinearLayout.LayoutParams(0, dp(54), 1f))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, ins ->
@@ -132,48 +129,8 @@ class QrScanActivity : AppCompatActivity() {
         overlay.found { setResult(Activity.RESULT_OK, Intent().putExtra("pairing", text.trim())); finish(); overridePendingTransition(0, android.R.anim.fade_out) }
     }
 
-    /** Ввод текста QR-кода вручную — в выдвижной панели снизу. */
-    private fun manual() {
-        val sheet = BottomSheetDialog(this)
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(14), dp(20), dp(28))
-            background = GradientDrawable().apply { setColor(0xFF1E1E21.toInt()); cornerRadii = FloatArray(8) { if (it < 4) dp(28).toFloat() else 0f } }
-        }
-        box.addView(View(this).apply { background = pill(0xFF3A3A3F.toInt(), 3) }, LinearLayout.LayoutParams(dp(40), dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16) })
-        box.addView(TextView(this).apply { text = "Ввести код вручную"; textSize = 20f; setTextColor(Color.WHITE); typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) })
-        box.addView(TextView(this).apply {
-            text = "Если камера не видит код: на компьютере откройте файл pair-code.txt в папке .phenix (в папке пользователя), скопируйте текст и вставьте сюда."
-            textSize = 14f; setTextColor(0xFFA3A3AA.toInt()); setPadding(0, dp(6), 0, dp(14))
-        })
-        val field = EditText(this).apply {
-            hint = "{\"v\":1,\"pc\":\"…\"}"; setHintTextColor(0xFF6E6E76.toInt()); setTextColor(Color.WHITE); textSize = 15f
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE; minLines = 3; gravity = Gravity.TOP
-            background = pill(0xFF2A2A2E.toInt(), 16); setPadding(dp(14), dp(12), dp(14), dp(12))
-        }
-        box.addView(field)
-        val err = TextView(this).apply { textSize = 13f; setTextColor(0xFFFF8A8A.toInt()); setPadding(dp(4), dp(6), 0, 0); visibility = View.GONE }
-        box.addView(err)
-        box.addView(TextView(this).apply {
-            text = "Подключить"; textSize = 16f; gravity = Gravity.CENTER; setTextColor(0xFF0B0B0C.toInt())
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); background = pill(accent, 18)
-            setOnClickListener {
-                val t = field.text.toString().trim()
-                if (isPhenix(t)) { sheet.dismiss(); handled = true; setResult(Activity.RESULT_OK, Intent().putExtra("pairing", t)); finish() }
-                else { err.text = "Это не похоже на код Phenix. Скопируйте текст целиком, вместе с { }"; err.visibility = View.VISIBLE }
-            }
-        }, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(14) })
-        field.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) { err.visibility = View.GONE }
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-        })
-        sheet.setContentView(box)
-        (box.parent as? View)?.setBackgroundColor(Color.TRANSPARENT)
-        sheet.show()
-    }
-
     private fun showNoCamera() {
-        hint.text = "Нет доступа к камере. Нажмите здесь, чтобы разрешить его в настройках, или введите код вручную."
+        hint.text = "Нет доступа к камере. Нажмите здесь, чтобы разрешить его в настройках, или введите 6 цифр с экрана компьютера кнопкой «Ввести код»."
         hint.setTextColor(0xFFFFC56B.toInt())
         hint.setOnClickListener { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
     }

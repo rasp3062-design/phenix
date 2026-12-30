@@ -29,10 +29,15 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Файлы на ПК — строго по одному. Куски идут отдельной дорожкой, поэтому команды их не ждут.
  * «Отправлено» — только когда ПК ответил, что сохранил файл. Оборвалась связь — файл уйдёт заново, когда она вернётся.
+ * Что не ушло сразу, копируется на диск: очередь переживает закрытие Phenix и перезагрузку телефона.
  */
 object FileOut {
     private class Job(val id: String, val name: String, val size: Long, val ctx: Context?, val uri: Uri?, var fd: ParcelFileDescriptor?,
-                      var stream: InputStream?, val bytes: ByteArray?, val after: ByteArray? = null)
+                      var stream: InputStream?, val bytes: ByteArray?, val after: ByteArray? = null) {
+        val at = SystemClock.elapsedRealtime()
+        var copy: File? = null; var meta: File? = null              // копия на диске и запись о ней
+        @Volatile var done = false; var active = false              // всё это меняем под synchronized(job)
+    }
     private class Chunk(val epoch: Int, val kind: Char, val data: ByteArray)
     private enum class End { OK, LOST, BAD }
 
@@ -44,6 +49,14 @@ object FileOut {
     @Volatile private var ready = -1                               // связь, в которой ПК уже представился
     @Volatile private var acks = false                             // ПК умеет подтверждать файлы
     private var worker: Thread? = null
+    private val toKeep = LinkedBlockingQueue<Job>()
+    private var keeper: Thread? = null
+    private var restored = false
+    private var seq = 0
+    private val left = AtomicInteger()                             // файлы, которые ещё не дошли
+
+    /** Сколько файлов ждут отправки или отправляются. */
+    fun waiting() = left.get()
 
     // ---------- связь ----------
     @Synchronized fun connected(): Int { lane.clear(); return ++epoch }
@@ -60,10 +73,75 @@ object FileOut {
     /** Файл открываем сразу: «Поделиться» даёт доступ к нему ненадолго. false — открыть не удалось. */
     fun add(ctx: Context, uri: Uri): Boolean {
         val app = ctx.applicationContext; var size = 0L
+        restore(app)
         val name = nameOf(ctx, uri) { size = it }
         val fd = runCatching { app.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
         val st = if (fd == null) runCatching { app.contentResolver.openInputStream(uri) }.getOrNull() ?: return false else null
-        put(Job(newId(), name, size, app, uri, fd, st, null)); return true
+        val j = Job(newId(), name, size, app, uri, fd, st, null)
+        left.incrementAndGet(); put(j); keepLater(j); return true
+    }
+
+    // ---------- очередь на диске ----------
+    private fun dir(ctx: Context) = File(ctx.noBackupFilesDir, "outbox").apply { mkdirs() }
+
+    /** Вернуть в очередь файлы, которые не успели уйти до закрытия Phenix. Один раз за запуск. */
+    @Synchronized fun restore(ctx: Context) {
+        if (restored) return
+        restored = true
+        runCatching {
+            val all = dir(ctx.applicationContext).listFiles().orEmpty().sortedBy { it.name }
+            val used = HashSet<String>()
+            for (m in all.filter { it.name.endsWith(".json") }) {
+                val bin = File(m.path.removeSuffix(".json") + ".bin")
+                val o = runCatching { JSONObject(m.readText()) }.getOrNull()
+                if (o == null || !bin.exists()) continue
+                used += m.name; used += bin.name; left.incrementAndGet()
+                put(Job(o.getString("id"), o.getString("name"), bin.length(), ctx.applicationContext, null, null, null, null).apply { copy = bin; meta = m })
+            }
+            all.filter { it.name !in used }.forEach { it.delete() }     // недописанные копии
+        }
+    }
+
+    @Synchronized private fun keepLater(j: Job) {
+        toKeep.put(j)
+        if (keeper == null) keeper = Thread({ while (true) { val x = toKeep.take(); runCatching { keep(x) } } }, "phenix-keep").apply { isDaemon = true; start() }
+    }
+
+    /** Скопировать файл из очереди на диск. На связи маленькие файлы уходят за секунды — их не копируем. */
+    private fun keep(j: Job) {
+        while (!j.done && SyncService.isOnline() && SystemClock.elapsedRealtime() - j.at < 10_000) Thread.sleep(300)
+        if (j.done) return
+        val d = dir(j.ctx!!)
+        if (d.usableSpace < j.size + 500L * 1024 * 1024) return            // места мало: файл останется только в памяти
+        val key = "%015d-%05d-%s".format(System.currentTimeMillis(), seq++, j.id)
+        val tmp = File(d, "$key.tmp"); val bin = File(d, "$key.bin"); val meta = File(d, "$key.json")
+        val ok = runCatching { tmp.outputStream().use { copyTo(j, it) } }.getOrDefault(false)
+        synchronized(j) {
+            if (!ok || j.done || !tmp.renameTo(bin)) { tmp.delete(); return }
+            val mt = File(d, "$key.meta.tmp")
+            val saved = runCatching { mt.writeText(JSONObject().put("id", j.id).put("name", j.name).toString()); mt.renameTo(meta) }.getOrDefault(false)
+            if (!saved) { mt.delete(); bin.delete(); return }
+            j.copy = bin; j.meta = meta
+            if (!j.active) { runCatching { j.fd?.close() }; j.fd = null; runCatching { j.stream?.close() }; j.stream = null }
+        }
+    }
+
+    /** Файл в это же время может отправляться, поэтому читаем по смещению и общую позицию не двигаем. */
+    private fun copyTo(j: Job, out: OutputStream): Boolean {
+        val buf = java.nio.ByteBuffer.allocate(1 shl 18); var at = 0L
+        fun part(): Int? = synchronized(j) {
+            if (j.done) null else { buf.clear(); runCatching { FileInputStream(j.fd!!.fileDescriptor).channel.read(buf, at) }.getOrNull() }
+        }
+        var n = part()
+        if (n == null) {                                                   // не обычный файл (например, облако): открываем его ещё раз
+            if (j.done) return false
+            j.ctx!!.contentResolver.openInputStream(j.uri!!)!!.use { s ->
+                val b = ByteArray(1 shl 18)
+                while (true) { if (j.done) return false; val k = s.read(b); if (k <= 0) return true; out.write(b, 0, k) }
+            }
+        }
+        while (n != null && n > 0) { out.write(buf.array(), 0, n); at += n; n = part() }
+        return n != null
     }
     fun addPad(name: String, data: ByteArray) { pads.incrementAndGet(); put(Job(newId(), name, data.size.toLong(), null, null, null, null, data)) }
     /** «Играй» должно прийти после самого звука. true — встало в очередь за ним. */
@@ -91,8 +169,14 @@ object FileOut {
             val j = jobs.take()
             if (j.after != null) { SyncService.send(j.after); continue }
             val ok = runCatching { deliver(j) }.getOrDefault(false)
-            runCatching { j.fd?.close() }; runCatching { j.stream?.close() }; results.remove(j.id)
+            synchronized(j) {
+                j.done = true
+                runCatching { j.fd?.close() }; runCatching { j.stream?.close() }
+                j.meta?.delete(); j.copy?.delete()                         // сначала запись: без неё копию уберёт следующий запуск
+            }
+            results.remove(j.id)
             if (j.bytes != null) { pads.decrementAndGet(); continue }
+            left.decrementAndGet()
             if (ok) Island.show("ok", "Отправлено на компьютер", j.name) else Island.show("off", "Файл не отправлен", j.name, 4000)
             SyncService.event(if (ok) "sent" else "send_fail", JSONObject().put("name", j.name))
         }
@@ -113,12 +197,14 @@ object FileOut {
     }
 
     /** Файл с начала. Второй раз поток можно только перемотать или открыть заново — если доступ ещё есть. */
-    private fun open(j: Job, first: Boolean): InputStream? {
+    private fun open(j: Job, first: Boolean): InputStream? = synchronized(j) {
+        j.active = true
         j.bytes?.let { return it.inputStream() }
         j.fd?.let { fd ->
             val s = FileInputStream(fd.fileDescriptor)
-            if (runCatching { s.channel.position(0) }.isSuccess || first) return s
+            if (runCatching { s.channel.position(0) }.isSuccess || (first && j.copy == null)) return s
         }
+        j.copy?.let { c -> return runCatching { FileInputStream(c) }.getOrNull()?.also { runCatching { j.stream?.close() }; j.stream = it } }
         if (first) j.stream?.let { return it }
         return runCatching { j.ctx!!.contentResolver.openInputStream(j.uri!!) }.getOrNull()?.also { runCatching { j.stream?.close() }; j.stream = it }
     }
@@ -204,6 +290,7 @@ class FileIn(private val ctx: Context, name: String, val size: Long, val id: Str
 
     companion object {
         private const val CH = "phenix_files"
+        private val fresh = ArrayList<String>()        // имена файлов в текущем уведомлении
         private fun prefs(ctx: Context) = ctx.getSharedPreferences("phonesync", Context.MODE_PRIVATE)
 
         fun viewIntent(ctx: Context, path: String): Intent {
@@ -227,10 +314,19 @@ class FileIn(private val ctx: Context, name: String, val size: Long, val id: Str
             runCatching {
                 val nm = ctx.getSystemService(NotificationManager::class.java)
                 nm.createNotificationChannel(NotificationChannel(CH, "Файлы с компьютера", NotificationManager.IMPORTANCE_DEFAULT))
-                val key = f.path.hashCode()
-                val open = PendingIntent.getActivity(ctx, key, viewIntent(ctx, f.path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                nm.notify("file", key, NotificationCompat.Builder(ctx, CH).setSmallIcon(android.R.drawable.stat_sys_download_done)
-                    .setContentTitle(f.name).setContentText("Файл с компьютера. Нажмите, чтобы открыть").setContentIntent(open).setAutoCancel(true).build())
+                val old = nm.activeNotifications.any { it.tag == "file" }
+                val names = synchronized(fresh) { if (!old) fresh.clear(); fresh.add(f.name); fresh.toList() }
+                val b = NotificationCompat.Builder(ctx, CH).setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true).setOnlyAlertOnce(true)
+                val go = if (names.size == 1) {
+                    b.setContentTitle(f.name).setContentText("Файл с компьютера. Нажмите, чтобы открыть")
+                    viewIntent(ctx, f.path)
+                } else {                               // много файлов — одно уведомление, а не десятки
+                    b.setContentTitle("Файлы с компьютера: ${names.size}").setContentText("Последний: ${f.name}")
+                        .setStyle(NotificationCompat.InboxStyle().also { s -> names.takeLast(6).reversed().forEach { s.addLine(it) } })
+                    Intent(ctx, MainActivity::class.java).putExtra("open", "files").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                val open = PendingIntent.getActivity(ctx, if (names.size == 1) f.path.hashCode() else 1, go.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                nm.notify("file", 1, b.setContentIntent(open).build())
             }
         }
     }

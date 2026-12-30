@@ -2,17 +2,18 @@
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
 const N = window.Native || { cmd: () => '', pickFile() {}, sendClip() {}, pair() {}, openFile() {}, vibrate() {}, orient() {}, keepOn() {}, ready() {},
-  screen() {}, screenSeq: () => 0, input() {}, media() {}, mediaState() {}, accessOpen() {}, appInfo() {}, restricted: () => 'unknown', padUpload() {}, padPlay() {}, padStop() {}, padMonitor() {}, padHas() {}, audioDevs() {}, audioSet() {}, pairCode() {}, online: () => false, island() {}, islandMode() {}, islandState() {}, notifFix() {}, immersive() {} };
+  screen() {}, screenSeq: () => 0, input() {}, media() {}, mediaState() {}, accessOpen() {}, appInfo() {}, restricted: () => 'unknown', padUpload() {}, padPlay() {}, padStop() {}, padMonitor() {}, padHas() {}, audioDevs() {}, audioSet() {}, pairCode() {}, waiting: () => 0, online: () => false, island() {}, islandMode() {}, islandState() {}, notifFix() {}, immersive() {} };
 const vib = (ms) => { try { N.vibrate(ms); } catch (e) {} };
 
 // ---------- настройки (сохраняются) ----------
-const DEF = { theme: 'graphite', accent: '#2BD96B', radius: 28, dockPos: 'center', labels: false, layout: 'both', slots: ['cpu', 'ram', 'disk', 'net'], big: 'cpu' };
+const DEF = { theme: 'graphite', accent: '#2BD96B', radius: 30, dockPos: 'center', labels: false, layout: 'both', slots: ['cpu', 'ram', 'disk', 'net'], big: 'cpu' };
 const S = Object.assign({}, DEF, JSON.parse(localStorage.getItem('phenix.ui') || '{}'));
+if (S.radius === 28) S.radius = 30;   // прежнее значение по умолчанию: ни один вариант в «Скруглении» не был выбран
 const save = () => localStorage.setItem('phenix.ui', JSON.stringify(S));
 
 // ---------- живое состояние ----------
 const L = { view: 'home', paired: false, online: false, host: 'Компьютер', m: {}, shown: {}, files: JSON.parse(localStorage.getItem('phenix.files') || '[]'),
-  op: null, phone: { charging: false, level: 0 }, media: { cam: false, mic: false, mirror: false, access: false }, isl: { on: true, mode: 'auto', allowed: false, above: false, own: false, sys: false, hyper: '' } };
+  op: null, phone: { charging: false, level: 0 }, media: { cam: false, mic: false, mirror: false, access: false }, perms: { notif: true, bat: true }, isl: { on: true, mode: 'auto', allowed: false, above: false, own: false, sys: false, hyper: '' } };
 
 const THEMES = {
   graphite: { name: 'Графит', bg: '#121214', card: '#1E1E21', chip: '#2A2A2E', text: '#F5F5F7', sub: '#A3A3AA', track: '#2F2F34', dock: 'rgba(40,40,44,.82)', line: 'rgba(255,255,255,.08)' },
@@ -20,12 +21,16 @@ const THEMES = {
   light: { name: 'Светлая', bg: '#EEEEF2', card: '#FFFFFF', chip: '#EDEDF1', text: '#121214', sub: '#5C5C64', track: '#E2E2E8', dock: 'rgba(255,255,255,.88)', line: 'rgba(0,0,0,.08)' }
 };
 const ACCENTS = ['#2BD96B', '#0A84FF', '#FF9F0A', '#BF5AF2', '#FF375F'];
+// тот же цвет для текста, значков и тонких линий: на своей подложке его должно быть видно
+const INK = { light: { '#2BD96B': '#137A3B', '#0A84FF': '#0062CC', '#FF9F0A': '#955400', '#BF5AF2': '#8E2FC4', '#FF375F': '#C4133A' }, dark: { '#0A84FF': '#55A8FF', '#BF5AF2': '#D28CF7', '#FF375F': '#FF7590' } };
 const hexA = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 
 function applyTheme() {
   const t = THEMES[S.theme], r = document.documentElement.style;
   for (const k of ['bg', 'card', 'chip', 'text', 'sub', 'track', 'dock', 'line']) r.setProperty('--' + k, t[k]);
-  r.setProperty('--acc', S.accent); r.setProperty('--accSoft', hexA(S.accent, .18)); r.setProperty('--r', S.radius + 'px');
+  const light = S.theme === 'light';
+  r.setProperty('--acc', S.accent); r.setProperty('--accInk', INK[light ? 'light' : 'dark'][S.accent] || S.accent); r.setProperty('--red', light ? '#C62F35' : '#FF5A5F'); r.setProperty('--accSoft', hexA(S.accent, light ? .14 : .18));
+  document.documentElement.style.colorScheme = light ? 'light' : 'dark'; r.setProperty('--r', S.radius + 'px');
   try { N.theme && N.theme(t.bg, S.theme === 'light'); } catch (e) {}
 }
 
@@ -93,13 +98,15 @@ function island(text, ms = 2600) {
 }
 
 // ---------- панель снизу ----------
-const TABS = [['home', 'Главная', I.home], ['files', 'Файлы', I.files], ['remote', 'Пульт', I.power], ['design', 'Дизайн', I.design]];
+const TABS = [['home', 'Главная', I.home], ['files', 'Файлы', I.files], ['remote', 'Пульт', I.power], ['design', 'Оформление', I.design]];
 function dock() {
   const d = $('#dock');
   const pos = { left: ['16px', '0'], center: ['50%', '-50%'], right: ['calc(100% - 16px)', '-100%'] }[S.dockPos];
   d.style.left = pos[0]; d.style.transform = `translateX(${pos[1]})`;
-  d.classList.toggle('hide', !L.online || L.view === 'setup');
-  d.innerHTML = TABS.map(([id, name, ic]) => `<button class="spring press ${L.view === id ? 'on' : ''} ${S.labels ? 'lbl' : ''}" data-go="${id}" aria-label="${name}">${svg(ic, 23)}${S.labels && L.view === id ? `<span>${name}</span>` : ''}</button>`).join('');
+  // без связи остаются «Файлы» и «Оформление»: пульту нужен компьютер
+  d.classList.toggle('hide', !L.online && (L.view === 'code' || (!L.paired && L.view === 'setup')));
+  const cur = L.view === 'setup' ? 'home' : L.view;
+  d.innerHTML = TABS.filter(([id]) => L.online || id !== 'remote').map(([id, name, ic]) => `<button class="spring press ${cur === id ? 'on' : ''} ${S.labels ? 'lbl' : ''}" data-go="${id}" aria-label="${name}" ${cur === id ? 'aria-current="page"' : ''}>${svg(ic, 23)}${S.labels && cur === id ? `<span>${name}</span>` : ''}</button>`).join('');
 }
 
 // ---------- экраны ----------
@@ -109,9 +116,15 @@ function go(v) {
   L.view = v; render();
 }
 let lastView = null;
+/** Перерисовка не должна сбивать того, кто печатает: вернуть поле, курсор и клавиатуру. */
 function render() {
-  // связь пропала — экран подключения; вернулась — тот же раздел, где были (например, «Пульт» с ходом перезагрузки)
-  if (!L.online && ['home', 'files', 'remote', 'design'].includes(L.view)) { L.was = L.view; L.view = 'setup'; }
+  const a = document.activeElement, id = a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && $('#app').contains(a) ? a.id : '', at = id ? a.selectionStart : 0;
+  draw();
+  const n = id && document.getElementById(id); if (n && !n.disabled) { n.focus({ preventScroll: true }); try { n.setSelectionRange(at, at); } catch (e) {} }
+}
+function draw() {
+  // связь пропала — экран подключения («Файлы» и «Оформление» работают и без неё); вернулась — тот же раздел, где были (например, «Пульт» с ходом перезагрузки)
+  if (!L.online && ['home', 'remote'].includes(L.view)) { L.was = L.view; L.view = 'setup'; }
   if (L.online && L.view === 'setup') { L.view = L.was || 'home'; L.was = null; }
   const html = { setup: vSetup, home: vHome, files: vFiles, remote: vRemote, design: vDesign, code: vCode }[L.view]();
   const anim = lastView !== L.view; lastView = L.view;   // анимация появления — только при смене раздела
@@ -123,13 +136,13 @@ function groups(list) {
   return list.map((g) => `<div class="card" style="display:flex;flex-direction:column;gap:12px"><b style="font-size:14px">${g.t}</b><div class="chips">${g.o.join('')}</div></div>`).join('');
 }
 const chip = (text, on, act, val) => `<button class="chip spring press ${on ? 'sel' : ''}" data-set="${act}" data-val='${JSON.stringify(val)}'>${text}</button>`;
-const designGroups = (full) => {
+const designGroups = () => {
   const g = [
     { t: 'Тема', o: Object.entries(THEMES).map(([k, t]) => chip(t.name, S.theme === k, 'theme', k)) },
     { t: 'Цвет акцента', o: ACCENTS.map((c) => `<button class="sw spring press ${S.accent === c ? 'sel' : ''}" style="background:${c}" data-set="accent" data-val='"${c}"' aria-label="Цвет ${c}"></button>`) },
     { t: 'Скругление', o: [[30, 'Мягкое'], [20, 'Среднее'], [12, 'Строгое']].map(([v, n]) => chip(n, S.radius === v, 'radius', v)) }
   ];
-  if (full) g.push(
+  g.push(
     { t: 'Панель снизу: положение', o: [['left', 'Слева'], ['center', 'По центру'], ['right', 'Справа']].map(([v, n]) => chip(n, S.dockPos === v, 'dockPos', v)) },
     { t: 'Панель снизу: подписи', o: [[false, 'Только значки'], [true, 'С подписью']].map(([v, n]) => chip(n, S.labels === v, 'labels', v)) },
     { t: 'Виджеты на главной', o: [['grid', 'Кольца'], ['big', 'Одно число'], ['both', 'Оба']].map(([v, n]) => chip(n, S.layout === v, 'layout', v)) });
@@ -137,62 +150,85 @@ const designGroups = (full) => {
 };
 
 // ---------- включение компьютера (Wake-on-LAN) ----------
-const WAKE = { until: 0, msg: '', help: false };
-let wakeT;
+const WAKE = { until: 0, msg: '', help: false, busy: false };
+let wakeT, wakeB;
 const wakeOn = () => !L.online && Date.now() < WAKE.until;
-const WAKE_HELP = `Что проверить, если компьютер не включается:<br>
-  1. Телефон подключён к домашнему Wi‑Fi, к той же сети, что и компьютер.<br>
-  2. Компьютер подключён к роутеру кабелем и не отключён от розетки. По Wi‑Fi большинство компьютеров можно только разбудить из сна.<br>
-  3. В BIOS включено «Wake on LAN» (или «Power On By PCI‑E»), а «ErP» выключено.<br>
-  4. Windows → Диспетчер устройств → сетевая карта → «Управление электропитанием»: разрешено выводить компьютер из ждущего режима.<br>
-  5. Windows → Электропитание → «Действия кнопок питания»: «Быстрый запуск» выключен.<br>
-  Если компьютер включился, но связи нет, войдите в Windows: Phenix запускается после входа.`;
-const WAKE_FAR = `<br><b>Если вы не дома:</b> проверьте в роутере правило для порта UDP и что внешний IP настоящий («белый»). После полного выключения роутер может забыть компьютер, из сна он включается надёжнее.`;
+const wakeHelp = () => `<div class="card" style="display:flex;flex-direction:column;gap:12px"><b style="font-size:17px">Компьютер не включился</b>
+  <span class="hint" style="margin:0">Проверьте по порядку:</span>
+  ${[homeAddr() ? 'Вы дома, и телефон в домашнем Wi‑Fi. Если не дома, проверьте, что роутер включён.' : 'Вы дома, и телефон в домашнем Wi‑Fi, а не в мобильном интернете.', 'Компьютер включён в розетку, кнопка на блоке питания не выключена.', 'Компьютер соединён с роутером кабелем. По Wi‑Fi он обычно просыпается только из сна.', 'Компьютер включился, но связи нет? Войдите в Windows: Phenix запускается после входа.'].map((t, i) => `<div class="step" style="align-items:flex-start"><b>${i + 1}</b><span>${t}</span></div>`).join('')}
+  <details><summary>Настройка компьютера (для того, кто разбирается)</summary><p class="hint" style="margin:10px 0 0">
+   BIOS: «Wake on LAN» или «Power On By PCI‑E» включено, «ErP» выключено.<br>
+   Диспетчер устройств → сетевая карта → «Управление электропитанием»: разрешить выводить компьютер из ждущего режима.<br>
+   Электропитание → «Действия кнопок питания»: «Быстрый запуск» выключен.${homeAddr() ? '<br>Не из дома: в роутере должен быть проброс UDP на компьютер, порт 9, а внешний IP — «белый». После полного выключения роутер может забыть компьютер, из сна он включается надёжнее.' : ''}</p></details></div>`;
 const homeAddr = () => (N.wakeHomeSet && N.wakeHome && N.wakeHome()) || '';
 /** Настройка включения не из дома: адрес роутера. */
 function wakeSheet() {
+  const step = (n, b, t) => `<div class="step" style="align-items:flex-start"><b>${n}</b><span><span style="display:block;color:var(--text);font-weight:600">${b}</span>${t}</span></div>`;
   sheet(`<div style="display:flex;flex-direction:column;gap:12px;padding:0 4px">
    <b style="font-size:19px">Включение не из дома</b>
-   <span class="hint" style="margin:0">Телефон пошлёт сигнал на домашний роутер, а роутер передаст его компьютеру. Один раз настройте роутер:</span>
-   <span class="hint" style="margin:0">1. Закрепите за компьютером постоянный IP в домашней сети.<br>
-   2. Добавьте проброс порта: внешний порт UDP 40009 → IP компьютера, порт 9.<br>
-   3. Включите DDNS, чтобы у дома было постоянное имя. Внешний IP должен быть «белым»: если его нет, закажите у провайдера.</span>
-   <input id="wakeHome" class="codein" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" style="font-size:17px;letter-spacing:0" placeholder="myhome.ddns.net:40009" value="${esc(homeAddr())}" aria-label="Адрес домашнего роутера">
-   <span class="hint" id="wakeHomeMsg" role="status" style="margin:0">Пустое поле — включать только из дома.</span>
+   <label class="hint" for="wakeHome" style="margin:0">Адрес домашнего роутера. Пустое поле — включать только из дома.</label>
+   <span class="hint err" id="wakeHomeMsg" role="alert" style="margin:0" hidden></span>
+   <input id="wakeHome" class="codein" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" style="font-size:17px;letter-spacing:0;height:56px" placeholder="myhome.ddns.net:40009" value="${esc(homeAddr())}">
    <button class="btn pri spring press" data-act="wakesave">Сохранить</button>
+   <b style="font-size:15px;margin-top:6px">Один раз настройте роутер</b>
+   <span class="hint" style="margin:0">Телефон пошлёт сигнал на роутер, а роутер передаст его компьютеру. Нужен доступ к настройкам роутера: если не знаете, где они, попросите того, кто настраивал интернет.</span>
+   ${step(1, 'Постоянный адрес компьютера', 'Закрепите за компьютером его IP в домашней сети.')}
+   ${step(2, 'Проброс порта', 'Внешний порт UDP 40009 → IP компьютера, порт 9.')}
+   ${step(3, 'Имя для дома', 'Включите в роутере DDNS и впишите это имя сюда, вместе с портом.')}
+   <span class="hint" style="margin:0">Нужен постоянный внешний адрес («белый IP»). Спросите о нём у провайдера, услуга может быть платной.</span>
    <span class="hint" style="margin:0">Уходя, лучше отправлять компьютер в сон: он просыпается надёжнее, и Phenix сразу на связи. После полного выключения Phenix запустится только после входа в Windows.</span>
   </div>`);
 }
 function wakeCard() {
   const on = wakeOn();
-  return `<button class="btn pri spring press" data-act="wake" ${on ? 'disabled' : ''}>${on ? 'Сигнал отправлен, жду компьютер…' : 'Включить компьютер'}</button>
-  ${WAKE.msg ? `<p class="hint" role="status">${WAKE.msg}</p>` : ''}${WAKE.help ? `<div class="card hint" style="margin:0">${WAKE_HELP}${homeAddr() ? WAKE_FAR : ''}</div>` : ''}
+  return `<button class="btn pri spring press" data-act="wake" ${on || WAKE.busy ? 'disabled' : ''}>${on ? 'Сигнал отправлен, жду компьютер…' : WAKE.busy ? 'Отправляю сигнал…' : 'Включить компьютер'}</button>
+  ${WAKE.msg ? `<p class="hint" role="status">${WAKE.msg}</p>` : ''}${WAKE.help ? wakeHelp() : ''}
   ${N.wakeHomeSet ? `<button class="btn spring press" data-act="wakehome">${homeAddr() ? 'Включение не из дома: настроено' : 'Настроить включение не из дома'}</button>` : ''}`;
 }
-function wakeStop(msg, help) { clearTimeout(wakeT); Object.assign(WAKE, { until: 0, msg: msg || '', help: !!help }); }
+function wakeStop(msg, help) { clearTimeout(wakeT); clearTimeout(wakeB); Object.assign(WAKE, { until: 0, msg: msg || '', help: !!help, busy: false }); }
+function wakeGo() {
+  if (WAKE.busy || wakeOn()) return;
+  vib(20); Object.assign(WAKE, { busy: true, msg: '', help: false }); render();
+  clearTimeout(wakeB); wakeB = setTimeout(() => { if (WAKE.busy) { wakeStop('Не получилось отправить сигнал. Попробуйте ещё раз.'); if (L.view === 'setup') render(); } }, 12000);
+  N.wake();
+}
 function wakeEvent(r) {
   if (L.online) return wakeStop();
-  if (r === 'sent' || r === 'remote') {
+  if (r === 'busy') return;                 // уже отправляем: ответ придёт на первое нажатие
+  clearTimeout(wakeB); WAKE.busy = false;
+  if (r === 'sent' || r === 'remote' || r === 'away') {
     clearTimeout(wakeT);
-    Object.assign(WAKE, { until: Date.now() + 120000, msg: (r === 'remote' ? 'Сигнал ушёл через интернет на домашний роутер. ' : '') + 'Обычно это занимает около минуты. Если Windows спросит пароль, войдите: Phenix запускается после входа.', help: false });
+    Object.assign(WAKE, { until: Date.now() + 120000, help: false, msg: r === 'away'
+      ? 'Похоже, вы не дома. Отсюда компьютер включится, только если заранее настроить включение не из дома.'
+      : (r === 'remote' ? 'Сигнал ушёл через интернет на домашний роутер. ' : '') + 'Обычно это занимает около минуты. Если Windows спросит пароль, войдите: Phenix запускается после входа.' });
     wakeT = setTimeout(() => { wakeStop('Компьютер не вышел на связь за 2 минуты.', true); if (L.view === 'setup') render(); }, 120000);
   } else wakeStop(r === 'nowifi' ? 'Подключите телефон к домашнему Wi‑Fi. Чтобы включать через мобильный интернет, настройте включение не из дома.' : r === 'nohome' ? 'Домашний адрес не найден. Проверьте интернет на телефоне и адрес в настройке «Включение не из дома».' : 'Телефон ещё не знает адрес компьютера. Включите компьютер один раз сами и дождитесь связи.');
   if (L.view === 'setup') render();
+}
+
+// ---------- разрешения: просим после подключения, по одному ----------
+function permCard(later) {
+  const P = L.perms, miss = [!P.notif, !P.bat].filter(Boolean).length;
+  if (!miss || !N.batteryFix || (later && localStorage.getItem('phenix.perm') === 'later')) return '';
+  const row = (ok, cur, n, b, t) => `<div class="step ${ok ? 'ok' : cur ? 'cur' : ''}" style="align-items:flex-start"><b>${ok ? `<span style="color:#07140C;display:flex">${svg(I.check, 14, 3)}</span>` : n}</b><span><span style="display:block;color:var(--text);font-weight:600">${b}</span>${t}</span></div>`;
+  return `<div class="card" style="display:flex;flex-direction:column;gap:12px"><b style="font-size:17px">${miss === 2 ? 'Осталось два разрешения' : 'Осталось одно разрешение'}</b>
+   ${row(P.notif, !P.notif, 1, 'Уведомления', 'Чтобы видеть полученные файлы и находить телефон с компьютера.')}
+   ${row(P.bat, P.notif && !P.bat, 2, 'Работа в фоне', 'Чтобы связь не пропадала, когда экран выключен.')}
+   <button class="btn pri spring press" data-act="${P.notif ? 'permbat' : 'notiffix'}">${P.notif ? 'Разрешить работу в фоне' : 'Разрешить уведомления'}</button>
+   ${later ? '<button class="btn spring press" data-act="permlater" style="background:var(--chip)">Не сейчас</button>' : ''}</div>`;
 }
 
 function vSetup() {
   if (L.paired && L.notPaired) return `<h1>Компьютер не узнаёт телефон</h1>
   <p class="hint" style="font-size:15px">Код устарел или этот телефон удалили из подключённых. Откройте Phenix на ПК → «Подключить телефон» и отсканируйте QR или введите код.</p>
   <button class="btn pri spring press" data-act="pair">Сканировать QR-код</button>
-  <button class="btn spring press" data-act="code">Ввести код</button>
-  <div class="label">Оформление</div>${designGroups(false)}`;
+  <button class="btn spring press" data-act="code">Ввести код</button>${L.view === 'setup' ? updCard() : ''}`;
   const can = L.paired && !!(N.canWake && N.canWake());
   return `<h1>${wakeOn() ? 'Включаю компьютер…' : L.paired ? 'Ищу компьютер…' : 'Подключите компьютер'}</h1>
-  <p class="hint" style="font-size:15px">${L.paired ? 'Телефон и компьютер помнят друг друга — связь вернётся сама, как только оба будут в одной сети Wi‑Fi. Проверьте, что Phenix запущен на компьютере (значок у часов).' : '1. На компьютере откройте <b style="color:var(--text);user-select:text;overflow-wrap:anywhere">github.com/rasp3062-design/phenix/releases</b> и установите Phenix-Setup.exe.<br>2. Отсканируйте здесь QR-код, который покажет компьютер.'}</p>
-  ${can ? wakeCard() : ''}
+  <p class="hint" style="font-size:15px">${L.paired ? 'Телефон и компьютер помнят друг друга — связь вернётся сама, когда компьютер включится. Если он уже включён, проверьте, что на нём запущен Phenix (значок у часов).' : '1. На компьютере откройте <b style="color:var(--text);user-select:text;overflow-wrap:anywhere">github.com/rasp3062-design/phenix/releases</b> и установите Phenix-Setup.exe.<br>2. Отсканируйте здесь QR-код, который покажет компьютер.'}</p>
+  ${can ? wakeCard() : L.paired && N.canWake ? '<div class="card hint" style="margin:0">Включать компьютер отсюда пока нельзя. Обновите Phenix на компьютере и один раз подключитесь к нему — кнопка появится сама.</div>' : ''}
   <button class="btn ${can ? '' : 'pri '}spring press" data-act="pair">${L.paired ? 'Подключить заново (QR)' : 'Сканировать QR-код'}</button>
-  <button class="btn spring press" data-act="code">Ввести код</button>
-  <div class="label">Оформление</div>${designGroups(false)}`;
+  <button class="btn spring press" data-act="code">Ввести код</button>${L.view === 'setup' ? updCard() : ''}`;
 }
 
 // ---------- вход по коду ----------
@@ -207,11 +243,13 @@ function vCode() {
 }
 const fmtCode = (v) => { const d = v.replace(/\D/g, '').slice(0, 6); return d.length > 3 ? d.slice(0, 3) + ' ' + d.slice(3) : d; };
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'clipText') { L.clip = e.target.value; return; }
   if (e.target.id !== 'pcode') return;
   const f = fmtCode(e.target.value); if (f !== e.target.value) e.target.value = f;
   CODE.val = f; CODE.bad = false;
   if (f.length === 7 && !CODE.busy) codeGo();      // все 6 цифр — подключаемся сразу
 });
+function openCode() { Object.assign(CODE, { val: '', msg: '', busy: false, bad: false }); go('code'); setTimeout(() => { const i = $('#pcode'); if (i) i.focus(); }, 350); }
 function codeGo() {
   const d = CODE.val.replace(/\D/g, '');
   if (d.length !== 6) { CODE.msg = 'Введите все 6 цифр'; CODE.bad = true; return render(); }
@@ -223,7 +261,7 @@ function ring(k, i) {
   const empty = k === 'none';
   return `<div><button class="ring spring press" data-pick="${i}" aria-label="${empty ? 'Пустой слот, выбрать показатель' : MET[k].name + ', выбрать другой'}">
     <svg class="r" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43" fill="none" stroke="var(--track)" stroke-width="6.5"/>
-    <circle data-ring="${k}" cx="50" cy="50" r="43" fill="none" stroke="var(--acc)" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="270.2" stroke-dashoffset="270.2" transform="rotate(-90 50 50)" style="transition:stroke .4s;opacity:${empty ? 0 : 1}"/></svg>
+    <circle data-ring="${k}" cx="50" cy="50" r="43" fill="none" stroke="var(--accInk)" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="270.2" stroke-dashoffset="270.2" transform="rotate(-90 50 50)" style="transition:stroke .4s;opacity:${empty ? 0 : 1}"/></svg>
     <span class="in">${svg(empty ? I.none : MET[k].icon, 32, 1.6)}${empty ? '' : `<span class="v" data-txt="${k}">—</span>`}</span></button>
     <div class="ringLbl">${empty ? 'Добавить' : MET[k].name}</div></div>`;
 }
@@ -232,28 +270,32 @@ const UPD = { ver: null, apk: null, p: null, err: '' };
 function updCard() {
   if (!UPD.ver) return '';
   const busy = UPD.p != null && UPD.p < 1 && !UPD.err;
-  return `<button class="navcard spring press" data-act="upd" ${busy ? 'disabled' : ''} style="box-shadow:inset 0 0 0 1.5px var(--acc)"><span class="fic">${svg('M12 4v12M6 10l6 6 6-6M5 20h14')}</span><span style="flex:1"><b style="display:block;font-size:15px">Доступен Phenix ${esc(UPD.ver)}</b><span class="hint" style="margin:0">${UPD.err ? esc(UPD.err) : busy ? (UPD.apk && UPD.apk.size ? `Скачано ${(UPD.p * UPD.apk.size / 1048576).toFixed(1).replace('.', ',')} из ${(UPD.apk.size / 1048576).toFixed(1).replace('.', ',')} МБ` : 'Скачиваю — ' + Math.round(UPD.p * 100) + '%') : UPD.p === 1 ? 'Устанавливаю… Если Android спросит — нажмите «Обновить»' : 'Нажмите — Phenix скачает и установит обновление. Настройки и подключение сохранятся'}</span></span></button>`;
+  return `<button class="navcard spring press" data-act="upd" ${busy ? 'disabled' : ''} style="box-shadow:inset 0 0 0 1.5px var(--accInk)"><span class="fic">${svg('M12 4v12M6 10l6 6 6-6M5 20h14')}</span><span style="flex:1"><b style="display:block;font-size:15px">Доступен Phenix ${esc(UPD.ver)}</b><span class="hint" style="margin:0">${UPD.err ? esc(UPD.err) : busy ? (UPD.apk && UPD.apk.size ? `Скачано ${(UPD.p * UPD.apk.size / 1048576).toFixed(1).replace('.', ',')} из ${(UPD.apk.size / 1048576).toFixed(1).replace('.', ',')} МБ` : 'Скачиваю — ' + Math.round(UPD.p * 100) + '%') : UPD.p === 1 ? 'Устанавливаю… Если Android спросит — нажмите «Обновить»' : 'Нажмите — Phenix скачает и установит обновление. Настройки и подключение сохранятся'}</span></span></button>`;
 }
 function vHome() {
   const b = MET[S.big];
-  return `<h1>${esc(L.host)}</h1><div class="status"><span class="dot"></span>В сети, канал зашифрован</div>${updCard()}
+  return `<h1>${esc(L.host)}</h1><div class="status"><span class="dot"></span>В сети, канал зашифрован</div>${permCard(true)}${updCard()}
   ${S.layout !== 'big' ? `<div class="card grid2" style="gap:14px 18px">${S.slots.map(ring).join('')}</div>` : ''}
   ${S.layout !== 'grid' ? `<button class="card big spring press" data-act="pickbig" aria-label="Сменить показатель большого виджета">
      <span class="ico">${svg(b.icon, 32, 1.6)}</span><span class="nm">${b.name}</span>
      <span class="swap" id="bigBox"><span style="display:flex;align-items:baseline;gap:6px"><span class="num" data-txt="${S.big}" data-raw="1">—</span><span class="unit">${b.unit}</span></span>
      <span style="display:block;font-size:15px;color:var(--sub);margin-top:6px" data-sub="${S.big}">${b.sub(L.m)}</span></span></button>` : ''}
   <p class="hint">Нажмите на виджет, чтобы выбрать, что в нём показывать</p>
-  <div class="row">${[['lock', 'Блокировка', I.lock], ['file', 'Файл на ПК', I.up], ['clip', 'Буфер', I.clip]].map(([a, n, ic]) => `<button class="card spring press" style="padding:16px 6px;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:13px;font-weight:600" data-act="${a}"><span style="color:var(--acc)">${svg(ic)}</span>${n}</button>`).join('')}</div>
+  <div class="row">${[['lock', 'Блокировка', I.lock], ['file', 'Файл на ПК', I.up], ['clip', 'Буфер', I.clip]].map(([a, n, ic]) => `<button class="card spring press" style="padding:16px 6px;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:13px;font-weight:600" data-act="${a}"><span style="color:var(--accInk)">${svg(ic)}</span>${n}</button>`).join('')}</div>
   <button class="navcard spring press" data-act="standby"><span class="fic">${svg(I.standby)}</span><span><b style="display:block;font-size:15px">Режим StandBy</b><span class="hint" style="margin:0">Включается сам на зарядке, если повернуть телефон</span></span></button>
   <button class="navcard spring press" data-act="pad"><span class="fic">${svg(I.pad)}</span><span><b style="display:block;font-size:15px">Саундпад</b><span class="hint" style="margin:0">Свои звуки по нажатию</span></span></button>`;
 }
 
 function vFiles() {
+  const wait = N.waiting ? N.waiting() : 0;
   return `<h1>Файлы</h1>
-  <button class="btn pri spring press" data-act="file">Отправить файл на компьютер</button>
-  <div class="card" style="padding:6px 18px">${L.files.length ? L.files.slice(0, 30).map((f, i) => `<button class="file" data-open="${i}"><span class="fic">${svg(I.doc, 20)}</span><span style="flex:1;min-width:0"><b style="display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</b><span class="hint" style="margin:0">${(f.size / 1024 / 1024).toFixed(1).replace('.', ',')} МБ, ${f.from}</span></span></button>`).join('') : '<p class="hint" style="padding:12px 0">Здесь появятся файлы с компьютера. Отправьте файл из окна Phenix на ПК — кнопка «Отправить файл» или перетащите его в окно.</p>'}</div>
+  ${L.online ? '' : `<div class="card hint" style="margin:0" role="status">${L.paired ? 'Компьютер не на связи. Файлы уйдут, когда он появится.' : 'Сначала подключите компьютер на главном экране.'}</div>`}
+  <button class="btn pri spring press" data-act="file" ${L.online || L.paired ? '' : 'disabled'}>Отправить файл на компьютер</button>
+  ${wait ? `<p class="hint" role="status">${L.online ? 'Отправляются' : 'Ждут отправки'}: ${wait}</p>` : ''}
+  <div class="label">С компьютера. Сохраняются в «Загрузки → Phenix»</div>
+  <div class="card" style="padding:6px 18px">${L.files.length ? L.files.slice(0, 30).map((f, i) => `<button class="file" data-open="${i}"><span class="fic">${svg(I.doc, 20)}</span><span style="flex:1;min-width:0"><b style="display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</b><span class="hint" style="margin:0">${(f.size / 1024 / 1024).toFixed(1).replace('.', ',')} МБ</span></span></button>`).join('') : '<p class="hint" style="padding:12px 0">Здесь появятся файлы с компьютера. Отправьте файл из окна Phenix на ПК — кнопка «Отправить файл» или перетащите его в окно.</p>'}</div>
   <div class="label">Буфер обмена</div>
-  <div class="card" style="display:flex;flex-direction:column;gap:10px"><textarea id="clipText" placeholder="Текст для компьютера">${esc(L.clip || '')}</textarea><button class="btn spring press" data-act="clipSend" style="background:var(--chip)">Отправить на ПК</button></div>`;
+  <div class="card" style="display:flex;flex-direction:column;gap:10px"><textarea id="clipText" placeholder="Текст для компьютера" aria-label="Текст для компьютера">${esc(L.clip || '')}</textarea><button class="btn spring press" data-act="clipSend" style="background:var(--chip)">Отправить текст на компьютер</button></div>`;
 }
 
 const REMOTE = [
@@ -273,10 +315,9 @@ function vRemote() {
       return `<div class="step ${cls}"><b>${cls === 'ok' ? `<span style="color:#07140C">${svg(I.check, 14, 3)}</span>` : ''}</b>${i === op.step && op.err ? 'Не выполнено: ' + esc(op.err) : t}</div>`; }).join('');
   return `<h1>Пульт</h1><div class="grid2">${REMOTE.map((r) => `<button class="cmd spring" data-cmd="${r.id}" ${r.hold ? 'data-hold="1"' : ''}>
     <span class="fill" style="background:${r.hold ? 'var(--red)' : 'var(--acc)'}"></span>
-    <span class="ic" style="background:${hexA(r.hold ? '#FF5A5F' : S.accent, .15)};color:${r.hold ? '#FF5A5F' : 'var(--acc)'}">${svg(r.ic)}</span>
+    <span class="ic" style="background:${hexA(r.hold ? '#FF5A5F' : S.accent, .15)};color:${r.hold ? 'var(--red)' : 'var(--accInk)'}">${svg(r.ic)}</span>
     <span><b style="display:block;font-size:16px">${r.name}</b><span style="font-size:12px;color:var(--sub)">${r.hint}</span></span></button>`).join('')}</div>
-  ${op ? `<div class="card" style="display:flex;flex-direction:column;gap:12px" role="status"><b>${op.kind === 'restart' ? 'Перезагрузка компьютера' : 'Выключение компьютера'}</b>${steps}</div>` : ''}
-  <button class="btn spring press" data-act="cancel" style="color:var(--sub)">Отменить выключение</button>
+  ${op ? `<div class="card" style="display:flex;flex-direction:column;gap:12px" role="status"><b>${op.kind === 'restart' ? 'Перезагрузка компьютера' : 'Выключение компьютера'}</b>${steps}${op.step === 2 && !op.down && !op.err ? `<button class="btn spring press" data-act="cancel" style="background:var(--chip)">Отменить ${op.kind === 'restart' ? 'перезагрузку' : 'выключение'}</button>` : ''}</div>` : ''}
   ${N.canWake && N.canWake() && N.wakeHomeSet ? `<button class="navcard spring press" data-act="wakehome"><span class="fic">${svg(I.power)}</span><span style="flex:1"><b style="display:block;font-size:15px">Включение не из дома</b><span class="hint" style="margin:0">${homeAddr() ? 'Настроено: ' + esc(homeAddr()) : 'Настройте заранее, пока вы дома'}</span></span></button>` : ''}
   <div class="card" style="display:flex;flex-direction:column;gap:12px"><b style="font-size:16px">Музыка и громкость компьютера</b>
    <div class="keys">${MKEYS.map(([k, n, ic]) => `<button class="spring press" data-key="${k}" aria-label="${n}">${svg(ic, 22)}</button>`).join('')}</div>
@@ -294,16 +335,17 @@ function vDesign() {
   const ownNote = I_.own ? (I_.allowed ? 'капсула Phenix у камеры' : 'капсуле Phenix нужно разрешение «Поверх других приложений»') : '';
   const now = !on ? 'Остров выключен' : 'Сейчас: ' + [I_.sys ? 'системный остров HyperOS' : '', ownNote].filter(Boolean).join(' + ');
   const MODES = [['auto', 'Авто'], ['system', 'HyperOS'], ['own', 'Phenix'], ['both', 'Оба'], ['off', 'Выкл']];
-  return `<h1>Дизайн</h1>
+  return `<h1>Оформление</h1>
   <div class="card" style="display:flex;flex-direction:column;gap:14px">
    <span style="display:flex;justify-content:center;padding:8px 0 4px"><span class="isl-demo ${on ? 'on' : ''}"><i></i><s></s><b>38%</b></span></span>
    <span><b style="display:block;font-size:16px">Динамический остров</b><span class="hint" style="margin:0">${now}</span></span>
    <div class="chips">${MODES.map(([v, n]) => `<button class="chip spring press ${M === v ? 'sel' : ''}" data-act="islm" data-v="${v}">${n}</button>`).join('')}</div>
    ${I_.sys && I_.notif === false ? `<button class="navcard spring press" data-act="notiffix" style="background:rgba(255,90,95,.14);box-shadow:inset 0 0 0 1.5px var(--red)"><span class="fic" style="background:rgba(255,90,95,.2);color:var(--red)">${svg('M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0')}</span><span><b style="display:block">Уведомления Phenix выключены</b><span class="hint" style="margin:0">Без них остров HyperOS не появится. Нажмите, чтобы включить</span></span></button>` : ''}
+   ${I_.own && !I_.allowed && N.overlayFix ? `<button class="navcard spring press" data-act="overlay" style="background:var(--chip)"><span class="fic">${svg(I.phone)}</span><span><b style="display:block">Разрешить показ поверх приложений</b><span class="hint" style="margin:0">Без этого капсула Phenix не появится</span></span></button>` : ''}
    <div class="chips"><button class="chip spring press" data-act="isledit">Изменить остров</button><button class="chip spring press" data-act="islbtns">Изменить кнопки</button></div>
    <span class="hint" style="margin:0">Остров показывает события компьютера, когда вы в других приложениях. Внутри Phenix его нет. «Авто» — подходящий для вашего телефона, «HyperOS» — системный остров Xiaomi, «Phenix» — капсула у камеры на любом телефоне.${I_.hyper ? '<br>' + I_.hyper : ''}</span>
   </div>
-  ${designGroups(true)}
+  ${permCard(false)}${designGroups()}
   <button class="navcard spring press" data-act="sbedit"><span class="fic">${svg(I.standby)}</span><span style="flex:1"><b style="display:block">Изменить StandBy</b><span class="hint" style="margin:0">Шаблоны, виджеты, цвета, фото, защита от выгорания</span></span></button>
   <button class="navcard spring press" data-act="standby"><span class="fic">${svg(I.standby)}</span><span><b style="display:block">Открыть StandBy</b><span class="hint" style="margin:0">Включается и сам на зарядке, если повернуть телефон</span></span></button>
   <button class="navcard spring press" data-act="code"><span class="fic">${svg(I.qr)}</span><span><b style="display:block">Подключить по коду</b><span class="hint" style="margin:0">6 цифр с экрана Phenix на компьютере</span></span></button>
@@ -389,7 +431,7 @@ function picker(slot) {
   const keys = slot === 'big' ? ORDER : ORDER.concat(['none']);
   sheet(`<div style="font-size:17px;font-weight:600;padding:0 6px 12px">${slot === 'big' ? 'Что показывать в большом виджете' : 'Что показывать в кольце'}</div>
    <div class="grid2" style="gap:8px">${keys.map((k) => { const n = k === 'none' ? 'Пусто' : MET[k].name, mm = k === 'none' ? { txt: 'Убрать' } : metric(k);
-     return `<button class="opt spring press ${k === cur ? 'sel' : ''}" data-choose="${k}"><span style="color:var(--acc)">${svg(k === 'none' ? I.none : MET[k].icon)}</span><span><b style="display:block;font-size:14px;font-weight:500">${n}</b><span style="font-size:12px;color:var(--sub)">${mm.txt}</span></span></button>`; }).join('')}</div>`);
+     return `<button class="opt spring press ${k === cur ? 'sel' : ''}" data-choose="${k}"><span style="color:var(--accInk)">${svg(k === 'none' ? I.none : MET[k].icon)}</span><span><b style="display:block;font-size:14px;font-weight:500">${n}</b><span style="font-size:12px;color:var(--sub)">${mm.txt}</span></span></button>`; }).join('')}</div>`);
 }
 
 // ---------- плавные числа и кольца ----------
@@ -405,7 +447,7 @@ function live(force) {
       const d = t - L.shown[k];
       if (Math.abs(d) > .05) { L.shown[k] += d * .12; moving = true; } else L.shown[k] = t;
     }
-    document.querySelectorAll('[data-ring]').forEach((c) => { const k = c.dataset.ring; if (k === 'none') return; const mm = metric(k); c.setAttribute('stroke-dashoffset', 270.2 * (1 - mm.pct)); c.setAttribute('stroke', mm.bad ? 'var(--red)' : 'var(--acc)'); });
+    document.querySelectorAll('[data-ring]').forEach((c) => { const k = c.dataset.ring; if (k === 'none') return; const mm = metric(k); c.setAttribute('stroke-dashoffset', 270.2 * (1 - mm.pct)); c.setAttribute('stroke', mm.bad ? 'var(--red)' : 'var(--accInk)'); });
     document.querySelectorAll('[data-txt]').forEach((e) => { const mm = metric(e.dataset.txt); e.textContent = e.dataset.raw ? (mm.has ? mm.v : '—') : mm.txt; if (e.dataset.raw) e.style.color = mm.bad ? 'var(--red)' : ''; });
     document.querySelectorAll('[data-sub]').forEach((e) => { e.textContent = MET[e.dataset.sub].sub(L.m); });
     if (moving || force) raf = requestAnimationFrame(step);
@@ -434,19 +476,19 @@ document.addEventListener('click', (e) => {
   if (t.dataset.media) { const k = t.dataset.media, on = !L.media[k]; vib(10); N.media(k, on); if (!on) { L.media[k] = false; render(); } return; }
   const a = t.dataset.act;
   if (a === 'pair') N.pair();
-  else if (a === 'wake') { vib(20); N.wake(); }
+  else if (a === 'wake') wakeGo();
   else if (a === 'wakehome') wakeSheet();
   else if (a === 'wakesave') {
     if (N.wakeHomeSet($('#wakeHome').value)) { const h = homeAddr(); closeSheet(); render(); island(h ? 'Сохранено: ' + h : 'Включение только из дома'); }
-    else { const m = $('#wakeHomeMsg'); m.textContent = 'Не похоже на адрес. Пример: myhome.ddns.net:40009'; m.style.color = 'var(--red)'; vib(30); }
+    else { const m = $('#wakeHomeMsg'); m.hidden = false; m.textContent = 'Не похоже на адрес. Пример: myhome.ddns.net:40009'; $('#wakeHome').focus(); vib(30); }
   }
-  else if (a === 'code') { Object.assign(CODE, { val: '', msg: '', busy: false, bad: false }); go('code'); setTimeout(() => { const i = $('#pcode'); if (i) i.focus(); }, 350); }
+  else if (a === 'code') openCode();
   else if (a === 'codego') codeGo();
   else if (a === 'codeback') go(L.online ? 'design' : 'setup');
   else if (a === 'pickbig') picker('big');
   else if (a === 'file') N.pickFile();
-  else if (a === 'clip') { N.sendClip(''); island('Буфер обмена отправлен на ПК'); }
-  else if (a === 'clipSend') { const v = $('#clipText').value; if (v.trim()) { N.sendClip(v); island('Текст отправлен на ПК'); } }
+  else if (a === 'clip') N.sendClip('');
+  else if (a === 'clipSend') { const v = $('#clipText').value; if (v.trim()) N.sendClip(v); else island('Сначала введите текст'); }
   else if (a === 'lock') send('lock');
   else if (a === 'cancel') send('cancel');
   else if (a === 'standby') Standby.open(ctx);
@@ -456,6 +498,9 @@ document.addEventListener('click', (e) => {
   else if (a === 'pad') Soundpad.open(ctx);
   else if (a === 'pcscreen') PcScreen.open(ctx);
   else if (a === 'islm') { const m = t.dataset.v; L.isl.mode = m; L.isl.on = m !== 'off'; if (N.islandMode) N.islandMode(m); else N.island(m !== 'off'); vib(10); render(); }
+  else if (a === 'permbat') N.batteryFix();
+  else if (a === 'permlater') { localStorage.setItem('phenix.perm', 'later'); render(); island('Разрешения можно дать позже в «Оформлении»', 3500); }
+  else if (a === 'overlay') N.overlayFix();
   else if (a === 'notiffix') N.notifFix && N.notifFix();
   else if (a === 'access') { if (L.media.access) island('Управление уже включено'); else accessGuide(); }
   else if (a === 'acc1') N.appInfo();
@@ -467,20 +512,21 @@ document.addEventListener('click', (e) => {
 $('#scrim').addEventListener('click', closeSheet);
 
 // удержание для перезагрузки и выключения
-let holdT;
+let holdT, holdAt;
 document.addEventListener('pointerdown', (e) => {
   const t = e.target.closest('[data-hold]'); if (!t) return;
-  t.classList.add('hold'); vib(10);
+  t.classList.add('hold'); vib(10); holdAt = [e.clientX, e.clientY];
   holdT = setTimeout(() => { t.classList.remove('hold'); vib(30); send(t.dataset.cmd); }, 1000);
 });
-const stopHold = () => { clearTimeout(holdT); document.querySelectorAll('.cmd.hold').forEach((x) => x.classList.remove('hold')); };
+const stopHold = () => { clearTimeout(holdT); holdAt = null; document.querySelectorAll('.cmd.hold').forEach((x) => x.classList.remove('hold')); };
+document.addEventListener('pointermove', (e) => { if (holdAt && Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 24) stopHold(); });   // палец увели — передумали
 document.addEventListener('pointerup', stopHold); document.addEventListener('pointercancel', stopHold);
 
 const NAMES = { lock: 'Блокировка', sleep: 'Сон', restart: 'Перезагрузка', shutdown: 'Выключение', cancel: 'Отмена' };
 function send(a) {
   const id = N.cmd(a);
   if (a === 'restart' || a === 'shutdown') { L.op = { id, kind: a, step: 0 }; if (L.view === 'remote') render(); }
-  island(NAMES[a] + ': отправлено');
+  if (a !== 'cancel') island(NAMES[a] + ': отправлено');
 }
 
 // ---------- события от приложения ----------
@@ -502,13 +548,17 @@ window.phenix = {
       else if (UPD.asked) island(d.err || 'У вас последняя версия');
       UPD.asked = false; render(); return;
     }
-    if (type === 'update_prog') { if (d.err) { UPD.err = d.err; UPD.p = null; } else UPD.p = d.p; if (L.view === 'home' || L.view === 'design') render(); return; }
+    if (type === 'update_prog') { if (d.err) { UPD.err = d.err; UPD.p = null; } else UPD.p = d.p; if (['home', 'design', 'setup'].includes(L.view)) render(); return; }
     if (type === 'init') { addFiles(); L.paired = d.paired; L.online = d.online; if (d.host) L.host = d.host; render(); }
     else if (type === 'status') {
       const was = L.online; L.online = !!d.online; if (d.host) L.host = d.host;
       if (d.json) L.m = JSON.parse(d.json);
       if (L.online) { L.paired = true; L.notPaired = false; wakeStop(); }
-      if (was !== L.online) { render(); island(L.online ? L.host + ' на связи' : 'Компьютер отключился'); }
+      if (was !== L.online) {
+        const off = L.op && L.op.kind === 'shutdown' && L.op.step >= 2;      // выключали сами: это не обрыв, и после включения карточка не нужна
+        if (off) L.op = null;
+        render(); island(L.online ? L.host + ' на связи' : off ? 'Компьютер выключен' : 'Компьютер отключился');
+      }
       else live();
       Standby.update && Standby.update(L);
     }
@@ -520,13 +570,21 @@ window.phenix = {
       addFiles([d]);
       island('Файл: ' + d.name, 3500); if (L.view === 'files') render();
     }
-    else if (type === 'sending') island(d.n > 1 ? 'Отправляю файлов: ' + d.n : 'Отправляю: ' + d.name, 3000);
-    else if (type === 'sent') island('Отправлено: ' + d.name, 3000);
-    else if (type === 'send_fail') island('Не отправлен: ' + d.name + '. Попробуйте ещё раз', 5000);
+    else if (type === 'sending') { island(L.online ? (d.n > 1 ? 'Отправляю файлов: ' + d.n : 'Отправляю: ' + d.name) : (d.n > 1 ? 'Файлов ждут компьютер: ' + d.n : 'Файл ждёт компьютер: ' + d.name), 3000); if (L.view === 'files') render(); }
+    else if (type === 'sent') { island('Отправлено: ' + d.name, 3000); if (L.view === 'files') render(); }
+    else if (type === 'send_fail') { island('Не отправлен: ' + d.name + '. Попробуйте ещё раз', 5000); if (L.view === 'files') render(); }
+    else if (type === 'clip_sent') island(!d.ok ? 'Сначала скопируйте текст' : L.online ? 'Текст отправлен на компьютер' : 'Компьютер не на связи. Текст уйдёт, когда он появится', 3000);
+    else if (type === 'perms') { L.perms = d; if (['home', 'design'].includes(L.view)) render(); }
     else if (type === 'cmd') {
       const a = d.a, op = L.op;
+      if (a === 'cancel') {
+        if (d.stage === 'done') { const k = op && op.kind; L.op = null; if (L.view === 'remote') render(); island(k === 'restart' ? 'Перезагрузка отменена' : 'Выключение отменено', 3500); }
+        else if (d.stage === 'failed') island('Компьютер и так не выключается', 3500);
+        return;
+      }
       if (op && (d.id === op.id || (d.stage === 'done' && a === op.kind))) {
         op.step = { accepted: 1, scheduled: 2, going_down: 2, done: 3 }[d.stage] ?? op.step;
+        if (d.stage === 'going_down') op.down = true;
         if (d.stage === 'failed') op.err = d.err || 'ошибка';
         if (L.view === 'remote') render();
       }
@@ -538,7 +596,7 @@ window.phenix = {
     else if (type === 'media') { L.media = Object.assign(L.media, d); if (L.view === 'remote') render(); }
     else if (type === 'toast') island(d.text, 3500);
     else if (type === 'island') { L.isl = d; if (L.view === 'design') render(); }
-    else if (type === 'open') { if (d.view === 'pcscreen' && L.online) PcScreen.open(ctx); else if (d.view === 'pad') Soundpad.open(ctx); }
+    else if (type === 'open') { if (d.view === 'pcscreen' && L.online) PcScreen.open(ctx); else if (d.view === 'pad') Soundpad.open(ctx); else if (d.view === 'code') openCode(); else if (d.view === 'files') go('files'); }
     else if (type === 'cam' && d.err) island('Камера: ' + d.err, 4500);
     else if (type === 'mic' && d.err) island(d.err, 5000);
     else if (type === 'pad_has' || type === 'pad_err' || type === 'audio_devs') Soundpad.event(type, d);
@@ -548,7 +606,7 @@ window.phenix = {
       else { CODE.msg = d.err || 'Не получилось'; CODE.bad = true; vib(30); if (L.view === 'code') render(); }
     }
     else if (type === 'back' && L.view === 'code') go(L.online ? 'design' : 'setup');
-    else if (type === 'back') { if (Editor.isOpen()) Editor.back(); else if (PcScreen.isOpen()) PcScreen.close(); else if (Standby.isOpen()) Standby.close(); else if (Soundpad.isOpen()) Soundpad.close(); else if (L.view !== 'home' && L.online) go('home'); else N.exit && N.exit(); }
+    else if (type === 'back') { if (Editor.isOpen()) Editor.back(); else if (PcScreen.isOpen()) PcScreen.close(); else if (Standby.isOpen()) Standby.close(); else if (Soundpad.isOpen()) Soundpad.close(); else if ($('#sheet').classList.contains('on')) closeSheet(); else if (!['home', 'setup'].includes(L.view)) go('home'); else N.exit && N.exit(); }
   }
 };
 
@@ -561,5 +619,5 @@ function autoStandby() {
 }
 addEventListener('resize', autoStandby);
 
-applyTheme(); render(); N.ready();
+applyTheme(); render(); N.ready(); N.perms && N.perms();
 setTimeout(() => N.updateCheck && N.updateCheck(), 4000);   // облачное обновление: проверка при запуске

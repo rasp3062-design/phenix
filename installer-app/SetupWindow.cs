@@ -157,7 +157,9 @@ namespace PhenixSetup
             var row = new DockPanel { Background = Brushes.Transparent, Cursor = Cursors.Hand };
             DockPanel.SetDock(box, Dock.Left); row.Children.Add(box); row.Children.Add(text);
             var item = new Border { BorderBrush = Ui.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 12, 0, 12), Child = row, Background = Brushes.Transparent };
-            item.MouseLeftButtonUp += (s, e) => { set(!get()); paint(); };
+            void toggle() { set(!get()); paint(); System.Windows.Automation.AutomationProperties.SetName(item, title + (get() ? ": включено" : ": выключено")); }
+            System.Windows.Automation.AutomationProperties.SetName(item, title + (get() ? ": включено" : ": выключено"));
+            item.MouseLeftButtonUp += (s, e) => toggle(); Ui.Keys(item, toggle);
             return item;
         }
 

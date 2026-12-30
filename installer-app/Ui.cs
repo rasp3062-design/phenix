@@ -15,7 +15,7 @@ namespace PhenixSetup
         public static readonly Brush Line = Br("#12FFFFFF");
         public static readonly Brush Text = Br("#EAF3ED");
         public static readonly Brush Sub = Br("#93A99B");
-        public static readonly Brush Faint = Br("#5E7769");
+        public static readonly Brush Faint = Br("#93A99B");
         public static readonly Brush Green = Br("#2BD96B");
         public static readonly Brush GreenHover = Br("#3BE57A");
         public static readonly Brush Ink = Br("#06170D");
@@ -46,6 +46,24 @@ namespace PhenixSetup
             var t = T(text, 24, Text, FontWeights.ExtraBold, top); t.LineHeight = 28; return t;
         }
 
+        /// <summary>Рамка вокруг того, что выбрано клавишей Tab: стандартная чёрная на тёмном фоне не видна.</summary>
+        static readonly Style FocusRing = MakeFocusRing();
+        static Style MakeFocusRing()
+        {
+            var r = new FrameworkElementFactory(typeof(System.Windows.Shapes.Rectangle));
+            r.SetValue(System.Windows.Shapes.Shape.StrokeProperty, Text); r.SetValue(System.Windows.Shapes.Shape.StrokeThicknessProperty, 2.0);
+            r.SetValue(System.Windows.Shapes.Rectangle.RadiusXProperty, 10.0); r.SetValue(System.Windows.Shapes.Rectangle.RadiusYProperty, 10.0);
+            r.SetValue(FrameworkElement.MarginProperty, new Thickness(-3));
+            var s = new Style(); s.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate { VisualTree = r })); return s;
+        }
+
+        /// <summary>Нажатие и мышью, и клавишами Enter или пробел.</summary>
+        public static void Keys(FrameworkElement el, Action click)
+        {
+            el.Focusable = true; el.FocusVisualStyle = FocusRing;
+            el.KeyDown += (s, e) => { if (e.Key == Key.Enter || e.Key == Key.Space) { e.Handled = true; click(); } };
+        }
+
         /// <summary>Главная кнопка (зелёная) или опасная (красная).</summary>
         public static Border Button(string text, Action click, bool danger = false)
         {
@@ -65,7 +83,7 @@ namespace PhenixSetup
             b.MouseLeave += (s, e) => { b.Background = normal; Scale(b, 1); };
             b.MouseLeftButtonDown += (s, e) => Scale(b, .98);
             b.MouseLeftButtonUp += (s, e) => { Scale(b, 1); click(); };
-            b.KeyDown += (s, e) => { if (e.Key == Key.Enter || e.Key == Key.Space) click(); };
+            Keys(b, click);
             return b;
         }
 
@@ -78,7 +96,7 @@ namespace PhenixSetup
                 TextDecorations = TextDecorations.Underline, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Center,
                 Padding = new Thickness(12, 12, 12, 10), Background = Brushes.Transparent
             };
-            t.MouseLeftButtonUp += (s, e) => click();
+            t.MouseLeftButtonUp += (s, e) => click(); Keys(t, click);
             return t;
         }
 

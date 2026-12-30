@@ -645,15 +645,16 @@ class NativeIsland:
     def _draw_expanded(self, hi, lo, x0, w, h, S):
         P = self.P; pad = 18; y = 16 + 14
         hi.ellipse(self._xy(S, x0 + pad, y - 4, x0 + pad + 8, y + 4), fill=ACC if P["online"] else RED)
-        big = "—" if P["bat"] is None else f"{P['bat']}%"
+        on = P["online"]; bat = P["bat"] if on else None   # без связи старые цифры не показываем
+        big = "—" if bat is None else f"{bat}%"
         bw = self._text(lo, x0 + w - pad, y + 1, big, 30, "b", TEXT, "rm")
         self._text(lo, x0 + pad + 18, y, P["model"] or "Телефон", 15, "b", TEXT, "lm", w - 2 * pad - 30 - bw)
         # плашки
         sy, sh, gap = 16 + 30 + 14, 46, 8
         sw = (w - 2 * pad - 2 * gap) / 3
-        stats = [("Заряд", "—" if P["bat"] is None else "Заряжается" if P["charging"] else "От батареи"),
-                 ("Память", "—" if P["storage"] is None else f"{P['storage']}% занято"),
-                 ("Wi‑Fi", "Не в Wi‑Fi" if P["wifi"] is None else f"{P['wifi']}%")]
+        stats = [("Заряд", "—" if bat is None else "Заряжается" if P["charging"] else "От батареи"),
+                 ("Память", "—" if not on or P["storage"] is None else f"{P['storage']}% занято"),
+                 ("Wi‑Fi", "—" if not on else "Не в Wi‑Fi" if P["wifi"] is None else f"{P['wifi']}%")]
         for i, (name, val) in enumerate(stats):
             sx = x0 + pad + i * (sw + gap)
             hi.rounded_rectangle(self._xy(S, sx, sy, sx + sw, sy + sh), radius=14 * self.k * S, fill=(22, 22, 24))

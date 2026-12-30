@@ -47,7 +47,18 @@ class Session(private val sk: ByteArray, private val rk: ByteArray, val wire: Wi
     fun recv(): Pair<Char, ByteArray> { val p = run(Cipher.DECRYPT_MODE, rk, rn++, wire.recv()); return p[0].toInt().toChar() to p.copyOfRange(1, p.size) }
 }
 
-interface Wire { fun send(b: ByteArray); fun recv(): ByteArray; fun close() }
+interface Wire { fun send(b: ByteArray); fun recv(): ByteArray; fun close(); fun patience(ms: Int) {} }
+
+/** Текущая попытка подключения: её можно прервать, если сменилась сеть или отсканировали новый код. */
+object Attempt {
+    @Volatile private var wire: Wire? = null
+    @Volatile var stopped = false; private set
+    fun begin() { stopped = false; wire = null }
+    fun use(w: Wire) { wire = w; check() }
+    fun check() { if (stopped) { runCatching { wire?.close() }; throw IOException("прервано") } }
+    fun end() { wire = null }
+    fun stop() { stopped = true; runCatching { wire?.close() } }
+}
 
 class TcpWire(host: String, port: Int, readTimeout: Int = 0) : Wire {
     private val s = Socket().apply { connect(InetSocketAddress(host, port), 2500); soTimeout = readTimeout }
@@ -55,14 +66,24 @@ class TcpWire(host: String, port: Int, readTimeout: Int = 0) : Wire {
     override fun send(b: ByteArray) = synchronized(o) { o.writeInt(b.size); o.write(b); o.flush() }
     override fun recv(): ByteArray { val n = i.readInt(); require(n in 1..(1 shl 20)); return ByteArray(n).also { i.readFully(it) } }
     override fun close() = s.close()
+    override fun patience(ms: Int) { s.soTimeout = ms }
 }
 
 class WsWire(url: String) : Wire {
     private val q = LinkedBlockingQueue<ByteArray>()
     @Volatile private var dead = false
+    /** Приветствие: сервер не хранит его, поэтому, если ПК вошёл в комнату позже телефона, повторяем. */
+    @Volatile var hello: ByteArray? = null
+    @Volatile var pcHere: Boolean? = null; private set
     private fun end() { dead = true; q.put(ByteArray(0)) }
     private val ws = OkHttpClient().newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
-        override fun onMessage(w: WebSocket, bytes: ByteString) { q.put(bytes.toByteArray()) }   // текстовые «presence» игнорируем
+        override fun onMessage(w: WebSocket, bytes: ByteString) { q.put(bytes.toByteArray()) }
+        override fun onMessage(w: WebSocket, text: String) {   // «presence»: кто сейчас в комнате
+            val m = runCatching { org.json.JSONObject(text) }.getOrNull() ?: return
+            if (!m.has("pc")) return
+            val here = m.optBoolean("pc"); val was = pcHere; pcHere = here
+            if (here && was == false) hello?.let { w.send(it.toByteString()) }
+        }
         override fun onFailure(w: WebSocket, t: Throwable, r: Response?) = end()
         override fun onClosing(w: WebSocket, code: Int, reason: String) { w.close(1000, null); end() }
         override fun onClosed(w: WebSocket, code: Int, reason: String) = end()
@@ -73,7 +94,7 @@ class WsWire(url: String) : Wire {
         if (dead || !ws.send(b.toByteString())) throw IOException("closed")
     }
     override fun recv(): ByteArray = (q.poll(10, TimeUnit.SECONDS) ?: error("timeout")).also { check(it.isNotEmpty()) { "closed" } }
-    override fun close() { dead = true; ws.close(1000, null) }
+    override fun close() { ws.close(1000, null); end() }
 }
 
 /** Вы — инициатор: шлёте hello первым. Ключи сессии одноразовые (прямая секретность). */
@@ -82,8 +103,8 @@ fun handshake(id: Identity, p: Pairing, wire: Wire): Session {
     val sig = Signature.getInstance("Ed25519").run { initSign(id.priv); update("phenix1P".toByteArray() + ep + p.room); sign() }
     var hello = byteArrayOf('H'.code.toByte()) + ep + id.pub + sig
     if (p.psk != null) hello += hmac(p.psk, id.pub + ep)   // только при первом сопряжении
-    wire.send(hello)
-    val r = wire.recv()
+    wire.send(hello); (wire as? WsWire)?.hello = hello
+    val r = try { wire.recv() } finally { (wire as? WsWire)?.hello = null }
     if (r.size == 1 && r[0] == 'R'.code.toByte()) throw NotPaired()
     require(r[0] == 'H'.code.toByte() && r.size >= 129)
     val pep = r.copyOfRange(1, 33); val psp = r.copyOfRange(33, 65)
@@ -121,21 +142,32 @@ private fun saveHost(ctx: Context, h: String, port: Int) =
     ctx.getSharedPreferences("phonesync", Context.MODE_PRIVATE).edit().putString("last_host", "$h|$port").apply()
 
 private fun lanTry(ctx: Context, id: Identity, p: Pairing, h: String, port: Int): Session {
-    val w = TcpWire(h, port, 40_000)   // ПК шлёт состояние каждые 5 с: 40 с тишины = связь мертва, переподключаемся
-    try { return handshake(id, p, w).also { saveHost(ctx, h, port) } } catch (e: Exception) { runCatching { w.close() }; throw e }
+    Attempt.check()
+    val w = TcpWire(h, port, 8_000)        // на приветствие ПК отвечает сразу
+    // дальше он шлёт состояние каждые 5 с: 40 с тишины = связь мертва, переподключаемся
+    try { Attempt.use(w); return handshake(id, p, w).also { saveHost(ctx, h, port); w.patience(40_000) } } catch (e: Exception) { runCatching { w.close() }; throw e }
 }
 
 /** Сначала локальная сеть (последний адрес, потом поиск mDNS), при неудаче — реле. Вызывать не из главного потока. */
 fun connect(ctx: Context, id: Identity, p: Pairing): Session {
+    Attempt.begin()
+    try { return connectAny(ctx, id, p) } finally { Attempt.end() }
+}
+
+private fun connectAny(ctx: Context, id: Identity, p: Pairing): Session {
     // по старому адресу мог оказаться другой компьютер, поэтому его отказ ещё ничего не значит
     lastHost(ctx)?.let { (h, port) -> runCatching { return lanTry(ctx, id, p, h, port) } }
     try { findPc(ctx, p.room, 4000)?.let { (h, port) -> return lanTry(ctx, id, p, h, port) } } catch (e: NotPaired) { throw e } catch (_: Exception) {}
+    Attempt.check()
     if (p.relay.isBlank()) throw IOException("компьютер не найден в сети Wi‑Fi")   // сервер для связи издалека не задан
     var last: Throwable? = null
-    repeat(3) {
+    for (i in 1..3) {
         val room = sha256(p.room).joinToString("") { "%02x".format(it) }   // сервер видит только хеш комнаты
         val w = WsWire("${p.relay}/ws?role=phone&room=$room&token=${p.relayToken}")
-        runCatching { return handshake(id, p, w) }.onFailure { last = it; w.close(); Thread.sleep(1500) }
+        try { Attempt.use(w); return handshake(id, p, w) } catch (e: Exception) { last = e; runCatching { w.close() } }
+        Attempt.check()
+        if (w.pcHere == false) break       // ПК не подключён к серверу: лучше снова поискать его в домашней сети
+        if (i < 3) Thread.sleep(1500)
     }
     throw IOException("нет связи ни по сети, ни через реле", last)
 }
